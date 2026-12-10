@@ -3,8 +3,8 @@
 Experiment: can Lvce Editor run VS Code extensions? This repository builds an
 experimental Lvce Editor application with a Node-based, VS Code-compatible
 extension host (similar in spirit to Eclipse Theia's VS Code extension
-support) and tests it with VS Code's own HTML, CSS and TypeScript language
-extensions.
+support) and tests it with 14 unmodified VS Code extensions: VS Code's own
+language extensions and popular third-party extensions from Open VSX.
 
 ## Result
 
@@ -19,13 +19,68 @@ host. Inside the patched Lvce Editor they provide:
 | Diagnostics | n/a  | yes | yes        |
 | Hover       | yes  | yes | yes        |
 
-Lvce Editor's own HTML, CSS and TypeScript extensions are disabled in these
-tests. A control test also disables the experimental host and checks that no
-HTML completions remain. This shows the completions come from the VS Code
-extension.
+Lvce Editor's own HTML, CSS, TypeScript and JSON extensions are disabled in
+these tests. A control test also disables the experimental host and checks
+that no HTML completions remain. This shows the completions come from the VS
+Code extension.
 
-Hover is covered by the Node-level integration test (TypeScript), not yet by
-an e2e test. None of the three extensions touched a `vscode` API that the shim lacks; the
+To check compatibility more broadly, eleven further extensions run in the same
+host. Each has an e2e test in the patched Lvce Editor (`e2e/src`) and a
+Node-level integration test (`test/integration`):
+
+| Extension                            | Version        | Language     | E2E test                                | Also covered by the integration test |
+| ------------------------------------ | -------------- | ------------ | --------------------------------------- | ------------------------------------ |
+| `vscode.json-language-features`      | 1.95.3         | json         | diagnostics (syntax error)              | completions from a local `$schema`   |
+| `vscode.php-language-features`       | 1.95.3         | php          | completions (`array_map`)               | hover                                |
+| `vscode.emmet`                       | 1.95.3         | html         | completions (`lorem`, inserted)         | `ul>li` abbreviation                 |
+| `redhat.vscode-yaml`                 | 2.1.2026121008 | yaml         | diagnostics (duplicate key)             |                                      |
+| `DavidAnson.vscode-markdownlint`     | 0.63.1         | markdown     | warnings (`MD001`)                      |                                      |
+| `ms-pyright.pyright`                 | 1.1.402        | python       | diagnostics (type error)                | completions, hover                   |
+| `tamasfe.even-better-toml`           | 0.21.2         | toml         | diagnostics (conflicting keys)          |                                      |
+| `mads-hartmann.bash-ide-vscode`      | 1.43.2         | shellscript  | completions (`echo`)                    |                                      |
+| `EditorConfig.EditorConfig`          | 0.18.2         | editorconfig | completions (`indent_style`)            |                                      |
+| `christian-kohler.path-intellisense` | 2.8.0          | any (`*`)    | completions (file names in a yaml file) |                                      |
+| `bierner.emojisense`                 | 0.10.0         | markdown     | completions (`:-1:`, inserts 👎)        | `::rocket` after `:rock`             |
+
+They cover different extension architectures: language clients with Node
+language servers (JSON, YAML, Pyright, Bash IDE, a Rust/WebAssembly server
+for TOML), providers implemented in the extension itself (PHP, Emmet,
+EditorConfig, Path Intellisense, Emojisense) and diagnostics computed in the
+extension (markdownlint). Lvce Editor does not know PHP, so the bridge
+contributes the `php` language.
+
+Making them work needed these changes to the host:
+
+- **Implicit activation events.** Like VS Code, `contributes.languages` and
+  `contributes.commands` imply `onLanguage:<id>` and `onCommand:<id>`, and a
+  bare `onLanguage` matches every language. Even Better TOML and Emmet rely on
+  this.
+- **Waiting for late providers.** Some providers are registered shortly after
+  a document opens (TypeScript). Generic providers for `*` (Path
+  Intellisense) are registered at startup. Requests for a newly opened
+  document therefore wait until registrations have not changed for 250 ms.
+- **Extension processes.** Not every extension stops its language server in
+  `deactivate` (Even Better TOML). The host records processes that
+  extensions start and ends them when it is disposed, like VS Code does
+  when it ends its extension host process.
+- `workspace.asRelativePath` and `vscode.CustomExecution`.
+- Even Better TOML 0.21.2 cannot decode the current schema catalog. It then
+  publishes no diagnostics at all, so the host defaults
+  `evenBetterToml.schema.enabled` to `false`.
+- **Telemetry is off.** The host reports `env.isTelemetryEnabled` as false
+  and defaults `telemetry.telemetryLevel` to `off`, as VS Code does when
+  telemetry is turned off. Otherwise the YAML extension shows a telemetry
+  opt-in prompt on first start and schedules a retry every 24 hours. That
+  timer kept the integration test process alive. The integration test uses a
+  fresh storage directory and reports any timer, worker or process that is
+  still alive after dispose.
+
+Language servers can answer the first request before they have analyzed the
+document (Bash IDE), as in VS Code. The e2e tests therefore reopen the
+completion list until the expected item appears.
+
+Hover is covered by the Node-level integration tests, not yet by an e2e
+test. None of the extensions touched a `vscode` API that the shim lacks; the
 integration test checks that the list of missing APIs stays empty.
 
 ## How it works
@@ -42,11 +97,13 @@ Lvce Editor (renderer / extension host worker)
 ```
 
 - **Bridge extension**: a regular, isolated Lvce Editor extension. It registers
-  providers for `html`, `css`, `typescript` and `javascript`. Each request
-  sends the document uri, language id, text and offset to the Node process.
+  providers for the languages in `src/bridge/Languages.ts` (a unit test keeps
+  `extension/extension.json` in sync). Each request sends the document uri,
+  language id, text and offset to the Node process.
 - **Node extension host**: `src/host/ExtensionHost.ts` scans VS Code extensions
   (`package.json`, `package.nls.json`) and activates them on
-  `onLanguage:<id>`, `*`, `onStartupFinished` and `workspaceContains:`.
+  `onLanguage:<id>` (explicit or implied by contributed languages),
+  `onLanguage`, `*`, `onStartupFinished` and `workspaceContains:`.
   It also implements the `vscode` API and resolves `require('vscode')` through
   a `Module._load` hook.
 - **Conversion**: `src/host/LanguageFeatures.ts` converts between Lvce
@@ -136,6 +193,14 @@ https://lvce-editor.github.io/vscode-extension-host-experiment/.
 - **No incremental sync.** Each request sends the full document text, so
   extensions see a full-document change every time. Diagnostics are pulled
   when Lvce Editor asks for them instead of being pushed.
+- **Completion filtering.** Lvce Editor filters completions by the word
+  before the cursor and only matches it at word boundaries of the label. VS
+  Code filters by the text in the item's range and its `filterText`. Labels
+  that start with punctuation are therefore hidden as soon as a word is typed,
+  for example Emojisense's `::rocket` after `:rock` or Emmet's `ul>li`. The
+  Lvce completion item format has no `filterText`.
+- **Hints look like errors.** Lvce Editor renders diagnostics that are not
+  warnings, including hints, as errors.
 - **Plain-text snippets.** Lvce completions insert plain text, so snippet tab
   stops and placeholders are lost. `additionalTextEdits` (auto imports),
   `command` and resolve (`resolveCompletionItem`) are not forwarded.
@@ -157,7 +222,8 @@ https://lvce-editor.github.io/vscode-extension-host-experiment/.
 
 ## Pinned inputs
 
-See `scripts/Config.ts`: Lvce Editor `v0.129.12`, and
-`vscode.{html,css,typescript}-language-features@1.95.3` from Open VSX (built
-from the MIT-licensed Code - OSS sources). All are verified by sha256 and none
-are committed to this repository.
+See `scripts/Config.ts`: Lvce Editor `v0.129.12`, VS Code's
+`vscode.{html,css,typescript,json,php}-language-features@1.95.3` and
+`vscode.emmet@1.95.3` from Open VSX (built from the MIT-licensed Code - OSS
+sources), and the third-party extensions listed above. All are verified by
+sha256 and none are committed to this repository.

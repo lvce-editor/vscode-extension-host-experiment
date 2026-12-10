@@ -9,6 +9,7 @@ import {
   registerDiagnosticProvider,
   registerHoverProvider,
 } from '@lvce-editor/api'
+import { completionLanguages, diagnosticLanguages, hoverLanguages } from './Languages.ts'
 
 interface Rpc {
   invoke(method: string, ...params: readonly unknown[]): Promise<any>
@@ -19,11 +20,6 @@ interface TextDocument {
   readonly text: string
   readonly uri: string
 }
-
-// Keep in sync with extension/extension.json.
-export const completionLanguages = ['html', 'css', 'typescript', 'javascript']
-export const diagnosticLanguages = ['css', 'typescript', 'javascript']
-export const hoverLanguages = ['html', 'css', 'typescript', 'javascript']
 
 let rpcPromise: Promise<Rpc> | undefined
 

@@ -1,11 +1,12 @@
 // A small, Node-based subset of the VS Code extension host. It loads VS Code
 // extensions from disk, provides a `vscode` module to them and exposes the
 // registered language features to Lvce Editor through plain functions.
+import childProcess, { type ChildProcess } from 'node:child_process'
 import { readdirSync, readFileSync, existsSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import Module, { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { matchesGlob } from './Glob.ts'
 import { TextDocument } from './TextDocument.ts'
 import * as Types from './VscodeTypes.ts'
@@ -92,6 +93,39 @@ export const scanExtensions = (extensionsPath: string): ExtensionDescription[] =
     descriptions.push({ id: getExtensionId(packageJSON), packageJSON, path })
   }
   return descriptions
+}
+
+const deactivateTimeout = 5000
+
+const withTimeout = async <T>(promise: Promise<T>, timeout: number): Promise<T> => {
+  let timer: NodeJS.Timeout | undefined
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`timed out after ${timeout}ms`)), timeout)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// Like VS Code, contributed languages and commands imply `onLanguage:<id>` and
+// `onCommand:<id>` activation events, so extensions may omit them.
+export const getActivationEvents = ({ packageJSON }: Pick<ExtensionDescription, 'packageJSON'>): string[] => {
+  const events = new Set<string>(packageJSON.activationEvents || [])
+  for (const language of packageJSON.contributes?.languages || []) {
+    if (language?.id) {
+      events.add(`onLanguage:${language.id}`)
+    }
+  }
+  for (const command of packageJSON.contributes?.commands || []) {
+    if (command?.command) {
+      events.add(`onCommand:${command.command}`)
+    }
+  }
+  return [...events]
 }
 
 const getConfigurationDefaults = (descriptions: readonly ExtensionDescription[]): Record<string, unknown> => {
@@ -286,6 +320,8 @@ export class ExtensionHost {
   readonly logs: string[] = []
   readonly commands = new Map<string, (...args: any[]) => any>()
   readonly onDidChangeDiagnostics = new EventEmitter<{ uris: Uri[] }>()
+  // Processes started by extensions, such as language servers.
+  readonly childProcesses = new Set<ChildProcess>()
   readonly #activated = new Map<string, Promise<ActivatedExtension | undefined>>()
   readonly #options: ExtensionHostOptions
   readonly #configurationDefaults: Record<string, unknown>
@@ -300,6 +336,8 @@ export class ExtensionHost {
   readonly #onDidChangeVisibleTextEditors = new EventEmitter<any>()
   readonly #languageIds = new Set<string>()
   #activeDocument: TextDocument | undefined
+  #lastChangeTime = 0
+  #isDisposed = false
   readonly vscode: any
 
   constructor(options: ExtensionHostOptions) {
@@ -335,8 +373,8 @@ export class ExtensionHost {
     const startupEvents = ['*', 'onStartupFinished']
     await Promise.all(
       this.descriptions
-        .filter(({ packageJSON }) =>
-          (packageJSON.activationEvents || []).some(
+        .filter((description) =>
+          getActivationEvents(description).some(
             (event: string) => startupEvents.includes(event) || event.startsWith('workspaceContains:'),
           ),
         )
@@ -344,10 +382,16 @@ export class ExtensionHost {
     )
   }
 
+  // `onLanguage` without a language id matches every `onLanguage:<id>` event.
   async activateByEvent(event: string): Promise<void> {
+    const isLanguageEvent = event.startsWith('onLanguage:')
     await Promise.all(
       this.descriptions
-        .filter(({ packageJSON }) => (packageJSON.activationEvents || []).includes(event))
+        .filter((description) =>
+          getActivationEvents(description).some(
+            (candidate) => candidate === event || (isLanguageEvent && candidate === 'onLanguage'),
+          ),
+        )
         .map((description) => this.activate(description.id)),
     )
   }
@@ -388,16 +432,21 @@ export class ExtensionHost {
     return { context, description, exports, module }
   }
 
+  get isDisposed(): boolean {
+    return this.#isDisposed
+  }
+
   async dispose(): Promise<void> {
+    this.#isDisposed = true
     for (const activation of this.#activated.values()) {
       const activated = await activation.catch(() => undefined)
       if (!activated) {
         continue
       }
       try {
-        await activated.module.deactivate?.()
+        await withTimeout(Promise.resolve(activated.module.deactivate?.()), deactivateTimeout)
       } catch (error) {
-        this.log(`[vscode-extension-host] deactivate failed: ${error}`)
+        this.log(`[vscode-extension-host] deactivate of ${activated.description.id} failed: ${error}`)
       }
       for (const subscription of activated.context.subscriptions) {
         try {
@@ -407,6 +456,12 @@ export class ExtensionHost {
         }
       }
     }
+    // VS Code ends the extension host process, which also ends language
+    // servers of extensions that do not stop them in `deactivate`.
+    for (const child of this.childProcesses) {
+      child.kill()
+    }
+    this.childProcesses.clear()
   }
 
   #createContext(description: ExtensionDescription): any {
@@ -563,12 +618,22 @@ export class ExtensionHost {
   }
 
   // Extensions such as the TypeScript extension register providers some time
-  // after activation, so callers can wait for the first matching provider.
-  async waitForProviders<T>(kind: string, document: TextDocument, timeout: number): Promise<ProviderRegistration<T>[]> {
+  // after activation or after a document opens, so callers can wait for
+  // matching providers. Once one is found, registrations must also have
+  // stopped changing for `settleTime`, so that an early generic provider (for
+  // example for `*`) does not hide a language provider that is registered a
+  // moment later.
+  async waitForProviders<T>(
+    kind: string,
+    document: TextDocument,
+    timeout: number,
+    settleTime = 250,
+  ): Promise<ProviderRegistration<T>[]> {
     const deadline = Date.now() + timeout
     while (true) {
       const providers = this.getProviders<T>(kind, document)
-      if (providers.length > 0 || Date.now() >= deadline) {
+      const now = Date.now()
+      if (now >= deadline || (providers.length > 0 && now - this.#lastChangeTime >= settleTime)) {
         return providers
       }
       await new Promise((resolve) => setTimeout(resolve, 25))
@@ -597,6 +662,7 @@ export class ExtensionHost {
     }
     const registration = { extensionId, extra, provider, selector }
     registrations.push(registration)
+    this.#lastChangeTime = Date.now()
     return new Disposable(() => {
       const index = registrations.indexOf(registration)
       if (index !== -1) {
@@ -655,6 +721,7 @@ export class ExtensionHost {
     }
     const document = new TextDocument(Uri.parse(uri), languageId, 1, text)
     this.documents.set(uri, document)
+    this.#lastChangeTime = Date.now()
     this.#activeDocument = document
     this.#onDidOpenTextDocument.fire(document)
     this.#onDidChangeTabs.fire({ changed: [], closed: [], opened: this.#tabGroups[0].tabs })
@@ -872,6 +939,15 @@ export class ExtensionHost {
 
     const workspace = {
       applyEdit: () => Promise.resolve(false),
+      asRelativePath(pathOrUri: string | Uri, includeWorkspaceFolder?: boolean) {
+        const path = typeof pathOrUri === 'string' ? pathOrUri : pathOrUri.fsPath
+        const folder = workspaceFolders?.[0]
+        if (!folder || (path !== folder.uri.fsPath && !path.startsWith(folder.uri.fsPath + sep))) {
+          return path
+        }
+        const relativePath = relative(folder.uri.fsPath, path)
+        return includeWorkspaceFolder && workspaceFolders.length > 1 ? `${folder.name}/${relativePath}` : relativePath
+      },
       createFileSystemWatcher: () => ({
         dispose() {},
         ignoreChangeEvents: false,
@@ -1127,6 +1203,24 @@ export const installVscodeModule = (host: ExtensionHost): void => {
     return
   }
   isHookInstalled = true
+  // Records processes that extensions start, so that the host can end them.
+  // After disposal, language clients that were not stopped would restart
+  // their servers, so starting processes fails instead.
+  for (const name of ['fork', 'spawn'] as const) {
+    const original = childProcess[name] as (...args: any[]) => ChildProcess
+    ;(childProcess as any)[name] = function (...args: any[]) {
+      const host = current
+      if (host?.isDisposed) {
+        throw new Error(`Cannot ${name} a process: the VS Code extension host is disposed`)
+      }
+      const child = original.apply(this, args)
+      if (host) {
+        host.childProcesses.add(child)
+        child.once('exit', () => host.childProcesses.delete(child))
+      }
+      return child
+    }
+  }
   const moduleWithLoad = Module as unknown as { _load: (request: string, ...args: any[]) => any }
   const originalLoad = moduleWithLoad._load
   moduleWithLoad._load = function (request: string, ...args: any[]) {
