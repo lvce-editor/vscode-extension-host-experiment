@@ -83,12 +83,64 @@ Hover is covered by the Node-level integration tests, not yet by an e2e
 test. None of the extensions touched a `vscode` API that the shim lacks; the
 integration test checks that the list of missing APIs stays empty.
 
+## Webviews
+
+VS Code extensions can show webview panels (`window.createWebviewPanel`) in
+Lvce Editor. A small local test extension,
+`test/fixtures/vscode-extensions/webview-sample`, uses a panel like VS Code's
+webview samples: a nonce-based Content Security Policy, a script, a style
+sheet and an image loaded through `asWebviewUri`, and messages in both
+directions. The e2e test `e2e/src/webview-panel.ts` runs its command from the
+command palette and checks the rendered page, the loaded resources and two
+message round trips. `test/Webviews.test.ts` checks the same in the Node host,
+plus `setState`, html updates, dispose and the resource access checks.
+
+Lvce Editor shows webviews that extensions declare in `extension.json`
+(`webViews`). It opens one when a file that matches its selector is opened,
+starts the webview's worker and connects it to the webview frame. VS Code
+creates panels at runtime instead, so the bridge declares one webview for files
+ending in `.vscode-webview`:
+
+```
+window.createWebviewPanel (Node host, src/host/Webviews.ts)
+  ├─ writes <tmp>/<panel>/<title>.vscode-webview  {"url": "http://<random>.localhost:<port>/"}
+  └─ window event "open" ─► bridge (waits for VscodeExtensionHost.waitForWindowEvents) ─► openUri
+Lvce Editor opens the file in its webview vscode-extension-host.webview
+  ├─ webview worker (src/bridge/webviewWorkerMain.ts) reads the file, sends the url to the frame
+  └─ outer frame (src/webview/webviewHost.ts), like VS Code's webview host frame
+       ├─ inner frame: the panel's html, served by the Node host
+       │    with an injected acquireVsCodeApi() (postMessage, getState, setState)
+       ├─ inner frame ◄─► outer frame: MessagePort
+       └─ outer frame ◄─► Node host: server-sent events and POST requests
+```
+
+Like in VS Code, each panel's HTML runs in its own origin, inside a frame that
+Lvce Editor isolates: a random subdomain of localhost
+(`webview.cspSource` is `http://<random>.localhost:<port>`), which Chromium
+resolves to the loopback address. Panels of different extensions therefore
+cannot access each other's frames. The server listens on 127.0.0.1 only and
+answers only the exact host of an open panel. It serves `asWebviewUri`
+resources only from the panel's `localResourceRoots` (by default the
+extension's directory and the workspace folder). The injected script reuses
+the nonce of the page's own Content Security Policy, so it runs before the
+extension's scripts.
+`enableScripts` and `enableForms` set the inner frame's sandbox. Changing
+`webview.html` reloads the inner frame, and messages posted before the page is
+ready are delivered when it connects. `panel.reveal()` focuses the tab and
+`panel.dispose()` closes it.
+
+Lvce Editor does not show the commands of VS Code extensions. The bridge
+therefore contributes **VS Code Extension Host: Run Command**, which lists the
+commands from the extensions' `contributes.commands` and runs the selected one
+(activating its extension with `onCommand:<id>` first).
+
 ## How it works
 
 ```
 Lvce Editor (renderer / extension host worker)
   └─ builtin.vscode-extension-host           src/bridge/bridgeMain.ts
-       registers Lvce completion, diagnostic and hover providers
+       registers Lvce completion, diagnostic and hover providers,
+       the "Run Command" command and opens webview panels (see Webviews)
        └─ createNodeRpc({ id: 'vscode-extension-host' })   (rpc type "node-process")
             └─ Node process (Electron utility process)    src/node/vscodeExtensionHostMain.ts
                  └─ ExtensionHost + `vscode` module shim  src/host/*
@@ -127,7 +179,10 @@ Lvce Editor (renderer / extension host worker)
   `getDiagnostics`, `match` (document selectors with language, scheme and
   glob pattern), `createLanguageStatusItem` and `setLanguageConfiguration`.
 - `window`: log output channels, messages (logged), tab groups and visible
-  editors derived from open documents, status bar items and progress.
+  editors derived from open documents, status bar items, progress and webview
+  panels (`createWebviewPanel`, see Webviews).
+  `registerWebviewPanelSerializer` and `registerWebviewViewProvider` are
+  accepted, but panels are not restored and webview views are not shown.
 - `commands`, `env`, `extensions`, `l10n`, plus stub `chat`,
   `authentication`, `tasks` and `debug` namespaces.
 
@@ -150,10 +205,12 @@ Each patch must match the expected number of times, otherwise the build fails:
    directories and does not touch a real Lvce Editor profile.
 2. `productName` → `Lvce Editor (VS Code Extension Host Experiment)`.
 3. `resources/app/config.json`: the packaged app serves only static files
-   listed there. The bridge's `extension.json`, `package.json` and
-   `dist/bridgeMain.js` are added with the same headers as the builtin git
-   extension. Without this patch the extension worker fails with
-   `Worker Launch Error`.
+   listed there. The bridge's `extension.json`, `package.json`,
+   `dist/bridgeMain.js` and `dist/webviewWorkerMain.js` are added with the
+   same headers as the builtin git extension. Without this patch the extension
+   worker fails with `Worker Launch Error`. The webview frame's files
+   (`dist/webviewHost.js`, `media/webviewHost.css`) are served by Lvce
+   Editor's webview protocol and need no registration.
 
 The bridge, with its VS Code extensions, is copied into
 `resources/app/static/<commit>/extensions/builtin.vscode-extension-host`.
@@ -208,13 +265,25 @@ https://lvce-editor.github.io/vscode-extension-host-experiment/.
   references, rename, formatting, code actions, signature help, semantic
   tokens, document symbols and so on) are registered in the shim but not yet
   bridged to Lvce providers. Each needs a small converter and a manifest entry.
-- **Webviews, custom editors, notebooks, debug adapters, SCM, tasks, terminals,
-  tree views and authentication** are stubbed only. Extensions that depend on
-  them (for example GitLens or Jupyter) would need real implementations
-  backed by Lvce Editor's equivalents.
-- **No UI for extension contributions** (commands in the palette, menus,
-  keybindings, settings UI, themes, grammars, snippets). Lvce Editor's own
-  manifest format would need a translation layer for `contributes`.
+- **Webviews: panels only.** Webview views in the side bar
+  (`registerWebviewViewProvider`, `contributes.views` of type `webview`) and
+  custom editors (`registerCustomEditorProvider`) are not shown: Lvce Editor's
+  side bar views are virtual DOM views, and its webview editors are declared
+  statically. Custom editors could map to generated `webViews` entries with
+  the editor's file selector. Panels are not restored after a restart
+  (`registerWebviewPanelSerializer`, `onWebviewPanel`). The tab title comes
+  from the file name when the panel opens; later `panel.title` changes are
+  not shown. Closing the tab in Lvce Editor does not dispose the panel,
+  because the bridge is not notified. VS Code's theme CSS variables
+  (`--vscode-*`) are not provided.
+- **Notebooks, debug adapters, SCM, tasks, terminals, tree views and
+  authentication** are stubbed only. Extensions that depend on them
+  (for example GitLens or Jupyter) would need real implementations backed by
+  Lvce Editor's equivalents.
+- **Little UI for extension contributions.** Commands can be run with **VS
+  Code Extension Host: Run Command**, but menus, keybindings, the settings UI,
+  themes, grammars and snippets are not translated. Lvce Editor's own manifest
+  format would need a translation layer for `contributes`.
 - **Marketplace.** The extensions are downloaded from Open VSX at build time.
   The Microsoft Marketplace terms only allow its use from Microsoft products.
 - **Process model.** All VS Code extensions share one Node process, like VS

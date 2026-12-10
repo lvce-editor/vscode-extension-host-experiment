@@ -43,7 +43,7 @@ export const prepareApp = async (): Promise<string> => {
   await cp(paths.extensionDist, target, { recursive: true })
   // Files loaded by the renderer and extension host worker. The node process
   // and the VS Code extensions are read from disk and need no registration.
-  const staticFiles = ['extension.json', 'package.json', 'dist/bridgeMain.js']
+  const staticFiles = ['extension.json', 'package.json', 'dist/bridgeMain.js', 'dist/webviewWorkerMain.js']
   const configPath = join(appRoot, 'config.json')
   const config = JSON.parse(await readFile(configPath, 'utf8'))
   const patchedConfig = registerStaticFiles(config, basename(staticDirectory), bridgeExtensionId, staticFiles)

@@ -86,6 +86,27 @@ export const provideHover = async (uri: string, languageId: string, text: string
   return LanguageFeatures.provideHover(await getHost(), toUri(uri), languageId, text, offset)
 }
 
+// Commands contributed by VS Code extensions, for the bridge's command picker.
+export const getCommands = async () => {
+  return (await getHost()).getContributedCommands()
+}
+
+export const runCommand = async (id: string) => {
+  const result = await (await getHost()).runCommand(id)
+  // Only serializable results can be returned over JSON-RPC.
+  try {
+    return JSON.parse(JSON.stringify(result) ?? 'null')
+  } catch {
+    return null
+  }
+}
+
+// Resolves when webview panels need to be opened or closed in Lvce Editor. The
+// bridge calls this in a loop, because the Node process cannot call the bridge.
+export const waitForWindowEvents = async () => {
+  return (await getHost()).webviews.waitForWindowEvents()
+}
+
 export const getStatus = async () => {
   const host = state.host
   if (!host) {
@@ -96,13 +117,21 @@ export const getStatus = async () => {
     initialized: true,
     logs: host.logs.slice(-200),
     missingApi: [...host.missingApi],
+    webviewPanels: host.webviews.panels.map((panel) => ({
+      title: panel.title,
+      viewType: panel.viewType,
+      visible: panel.visible,
+    })),
   }
 }
 
 export const commandMap = {
+  'VscodeExtensionHost.getCommands': getCommands,
   'VscodeExtensionHost.getStatus': getStatus,
   'VscodeExtensionHost.initialize': initialize,
   'VscodeExtensionHost.provideCompletions': provideCompletions,
   'VscodeExtensionHost.provideDiagnostics': provideDiagnostics,
   'VscodeExtensionHost.provideHover': provideHover,
+  'VscodeExtensionHost.runCommand': runCommand,
+  'VscodeExtensionHost.waitForWindowEvents': waitForWindowEvents,
 }
