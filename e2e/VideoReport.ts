@@ -39,6 +39,7 @@ export const renderIndex = (results: readonly E2eResult[]): string => {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
     <title>Lvce Editor VS Code extension host: e2e recordings</title>
     <style>
       body { font-family: system-ui, sans-serif; margin: 2rem; color: #1f1f1f; background: #fafafa; }

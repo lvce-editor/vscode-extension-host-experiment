@@ -10,6 +10,11 @@ test('renders a playable video and pass badge for each recorded test', () => {
   assert.match(html, /1\/1 passed/)
 })
 
+test('asks search engines not to index the report page', () => {
+  const html = renderIndex([])
+  assert.match(html, /<head>[\s\S]*<meta name="robots" content="noindex" \/>[\s\S]*<\/head>/)
+})
+
 test('marks failed tests and keeps their recording', () => {
   const html = renderIndex([
     { durationMs: 10, error: 'Error: boom', name: 'html completions', status: 'failed', video: 'html.webm' },
