@@ -1,0 +1,21 @@
+{
+  "name": "webview-sample",
+  "displayName": "Webview Sample",
+  "description": "Test fixture: a webview panel with local resources and messages in both directions",
+  "publisher": "lvce-experiment",
+  "version": "0.0.1",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "webviewSample.open",
+        "title": "Open Webview Sample",
+        "category": "Webview Sample"
+      }
+    ]
+  }
+}

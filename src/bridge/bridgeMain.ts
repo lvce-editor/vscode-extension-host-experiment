@@ -3,11 +3,15 @@
 // Node-based VS Code extension host process.
 import {
   activate as activateExtensionApi,
+  closeUri,
   createNodeRpc,
   getWorkspaceFolder,
+  openUri,
+  registerCommand,
   registerCompletionProvider,
   registerDiagnosticProvider,
   registerHoverProvider,
+  showQuickPick,
 } from '@lvce-editor/api'
 import { completionLanguages, diagnosticLanguages, hoverLanguages } from './Languages.ts'
 
@@ -32,7 +36,57 @@ const createRpc = async (): Promise<Rpc> => {
     // no workspace folder
   }
   await rpc.invoke('VscodeExtensionHost.initialize', { workspaceFolder })
+  void handleWindowEvents(rpc)
   return rpc
+}
+
+interface WindowEvent {
+  readonly type: 'open' | 'close'
+  readonly uri: string
+}
+
+// The Node process cannot call the bridge, so the bridge waits for its window
+// events: webview panels to open (reveal) or close.
+const handleWindowEvents = async (rpc: Rpc): Promise<void> => {
+  for (;;) {
+    let events: readonly WindowEvent[]
+    try {
+      events = await rpc.invoke('VscodeExtensionHost.waitForWindowEvents')
+    } catch (error) {
+      console.error(`[vscode-extension-host] window events failed: ${error}`)
+      return
+    }
+    for (const event of events) {
+      try {
+        if (event.type === 'open') {
+          await openUri(event.uri)
+        } else if (event.type === 'close') {
+          await closeUri(event.uri)
+        }
+      } catch (error) {
+        console.error(`[vscode-extension-host] ${event.type} ${event.uri} failed: ${error}`)
+      }
+    }
+  }
+}
+
+interface ContributedCommand {
+  readonly id: string
+  readonly title: string
+  readonly extensionId: string
+}
+
+// Lvce Editor does not show the commands of VS Code extensions. This command
+// lists them in a quick pick and runs the selected one in the Node process.
+export const runVscodeCommand = async (): Promise<void> => {
+  const commands: readonly ContributedCommand[] = await invoke('VscodeExtensionHost.getCommands')
+  const selected = await showQuickPick({
+    items: commands.map((command) => ({ description: command.extensionId, label: command.title, value: command.id })),
+    placeholder: 'Run a command of a VS Code extension',
+  })
+  if (typeof selected === 'string') {
+    await invoke('VscodeExtensionHost.runCommand', selected)
+  }
 }
 
 const invoke = async (method: string, ...params: readonly unknown[]): Promise<any> => {
@@ -54,6 +108,7 @@ export const activate = async (): Promise<void> => {
   }
   isActivated = true
   await activateExtensionApi()
+  registerCommand({ execute: runVscodeCommand, id: 'vscodeExtensionHost.runCommand' })
   for (const languageId of completionLanguages) {
     registerCompletionProvider({
       id: `vscode-extension-host.provideCompletions.${languageId}`,

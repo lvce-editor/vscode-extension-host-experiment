@@ -2,7 +2,9 @@
 //   extension.json, package.json
 //   dist/bridgeMain.js                 (Lvce extension host worker side)
 //   node/vscodeExtensionHostMain.js    (Node process with the vscode API)
-//   vscode-extensions/<id>/            (VS Code extensions from Open VSX)
+//   dist/webviewWorkerMain.js          (worker of the Lvce webview for VS Code webview panels)
+//   dist/webviewHost.js, media/        (outer frame of VS Code webview panels)
+//   vscode-extensions/<id>/            (VS Code extensions from Open VSX and test/fixtures)
 import { build } from 'esbuild'
 import { cp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -25,6 +27,27 @@ export const buildExtension = async (): Promise<void> => {
     platform: 'browser',
     target: 'es2024',
   })
+  // The worker of the bridge's Lvce webview and the outer webview frame.
+  await build({
+    bundle: true,
+    entryPoints: [join(root, 'src/bridge/webviewWorkerMain.ts')],
+    external: ['node:*', 'electron', 'ws'],
+    format: 'esm',
+    logLevel: 'warning',
+    outfile: join(out, 'dist/webviewWorkerMain.js'),
+    platform: 'browser',
+    target: 'es2024',
+  })
+  await build({
+    bundle: true,
+    entryPoints: [join(root, 'src/webview/webviewHost.ts')],
+    format: 'esm',
+    logLevel: 'warning',
+    outfile: join(out, 'dist/webviewHost.js'),
+    platform: 'browser',
+    target: 'es2024',
+  })
+  await cp(join(root, 'extension/media'), join(out, 'media'), { recursive: true })
   await build({
     // Some bundled dependencies use require(); provide it in the ESM output.
     banner: {
@@ -46,6 +69,8 @@ export const buildExtension = async (): Promise<void> => {
   )
   await downloadVscodeExtensions()
   await cp(paths.vscodeExtensions, join(out, 'vscode-extensions'), { recursive: true })
+  // Local test extensions, such as the webview sample.
+  await cp(join(root, 'test/fixtures/vscode-extensions'), join(out, 'vscode-extensions'), { recursive: true })
   console.info(`[build] ${out}`)
 }
 
