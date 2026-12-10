@@ -11,14 +11,14 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   ci:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # Scoped to this job so a newer push cancels only CI, never a Pages deployment.
+    concurrency:
+      group: ci-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -41,6 +41,9 @@ jobs:
       - name: Prepare patched Lvce Editor app
         run: npm run prepare-app
       - name: E2E tests (Electron)
+        id: e2e
+        env:
+          E2E_RECORD_VIDEO: '1'
         run: xvfb-run -a npm run e2e
       - name: Upload e2e artifacts
         if: failure()
@@ -49,3 +52,51 @@ jobs:
           name: e2e-artifacts
           path: .tmp/e2e-artifacts
           if-no-files-found: ignore
+      - name: Upload e2e videos
+        if: always() && steps.e2e.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-videos
+          path: .tmp/e2e-videos
+          if-no-files-found: ignore
+
+  pages:
+    needs: ci
+    # Runs for failing CI too, so failed e2e recordings are published. Skipped when
+    # CI was cancelled by a newer push, because no complete report exists then.
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.ci.result != 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # Deployments are never cancelled midway; a queued one waits for the running one.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Download e2e videos
+        id: videos
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: e2e-videos
+          path: site
+      - name: Configure GitHub Pages
+        if: steps.videos.outcome == 'success'
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - name: Upload Pages artifact
+        if: steps.videos.outcome == 'success'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - name: Deploy to GitHub Pages
+        if: steps.videos.outcome == 'success'
+        id: deployment
+        uses: actions/deploy-pages@v4
