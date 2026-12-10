@@ -1,0 +1,86 @@
+{
+  "id": "builtin.vscode-extension-host",
+  "name": "VS Code Extension Host (experimental)",
+  "description": "Runs VS Code extensions in a Node-based, VS Code-compatible extension host",
+  "browser": "dist/bridgeMain.js",
+  "isolated": true,
+  "contentSecurityPolicy": ["default-src 'none'", "script-src 'self'"],
+  "compatibility": {
+    "web": false
+  },
+  "activation": [
+    "onLanguage:html",
+    "onCompletion:html",
+    "onHover:html",
+    "onLanguage:css",
+    "onCompletion:css",
+    "onDiagnostic:css",
+    "onHover:css",
+    "onLanguage:typescript",
+    "onCompletion:typescript",
+    "onDiagnostic:typescript",
+    "onHover:typescript",
+    "onLanguage:javascript",
+    "onCompletion:javascript",
+    "onDiagnostic:javascript",
+    "onHover:javascript"
+  ],
+  "rpc": [
+    {
+      "id": "vscode-extension-host",
+      "type": "node-process",
+      "name": "VS Code Extension Host",
+      "url": "node/vscodeExtensionHostMain.js"
+    }
+  ],
+  "completionProviders": [
+    {
+      "id": "vscode-extension-host.provideCompletions.html",
+      "languageId": "html"
+    },
+    {
+      "id": "vscode-extension-host.provideCompletions.css",
+      "languageId": "css"
+    },
+    {
+      "id": "vscode-extension-host.provideCompletions.typescript",
+      "languageId": "typescript"
+    },
+    {
+      "id": "vscode-extension-host.provideCompletions.javascript",
+      "languageId": "javascript"
+    }
+  ],
+  "diagnosticProviders": [
+    {
+      "id": "vscode-extension-host.provideDiagnostics.css",
+      "languageId": "css"
+    },
+    {
+      "id": "vscode-extension-host.provideDiagnostics.typescript",
+      "languageId": "typescript"
+    },
+    {
+      "id": "vscode-extension-host.provideDiagnostics.javascript",
+      "languageId": "javascript"
+    }
+  ],
+  "hoverProviders": [
+    {
+      "id": "vscode-extension-host.provideHover.html",
+      "languageId": "html"
+    },
+    {
+      "id": "vscode-extension-host.provideHover.css",
+      "languageId": "css"
+    },
+    {
+      "id": "vscode-extension-host.provideHover.typescript",
+      "languageId": "typescript"
+    },
+    {
+      "id": "vscode-extension-host.provideHover.javascript",
+      "languageId": "javascript"
+    }
+  ]
+}

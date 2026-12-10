@@ -1,0 +1,105 @@
+// Launches the patched Lvce Editor app with an isolated profile: unique XDG
+// directories, a unique Chromium user data directory and a temporary workspace.
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { _electron, type ElectronApplication, type Page } from 'playwright'
+import { applicationName, paths } from '../scripts/Config.ts'
+import { getExecutablePath } from '../scripts/prepareApp.ts'
+
+export interface LaunchOptions {
+  // Workspace files, relative path -> content.
+  readonly files: Record<string, string>
+  readonly settings?: Record<string, unknown>
+  readonly disabledExtensions?: readonly string[]
+}
+
+export interface LaunchedApp extends AsyncDisposable {
+  readonly app: ElectronApplication
+  readonly page: Page
+  readonly workspace: string
+  readonly profile: string
+  // Output of the Electron processes and browser console, for diagnostics.
+  readonly logs: string[]
+}
+
+export const launch = async ({
+  disabledExtensions = [],
+  files,
+  settings = {},
+}: LaunchOptions): Promise<LaunchedApp> => {
+  // Outside of this repository, so that the workspace is not inside a git checkout.
+  const profile = await mkdtemp(join(tmpdir(), 'lvce-vscode-experiment-e2e-'))
+  const workspace = join(profile, 'workspace')
+  const xdg = {
+    XDG_CACHE_HOME: join(profile, 'cache'),
+    XDG_CONFIG_HOME: join(profile, 'config'),
+    XDG_DATA_HOME: join(profile, 'data'),
+    XDG_STATE_HOME: join(profile, 'state'),
+  }
+  for (const directory of Object.values(xdg)) {
+    await mkdir(directory, { recursive: true })
+  }
+  await mkdir(workspace, { recursive: true })
+  for (const [relativePath, content] of Object.entries(files)) {
+    await writeFile(join(workspace, relativePath), content)
+  }
+  const configDir = join(xdg.XDG_CONFIG_HOME, applicationName)
+  await mkdir(configDir, { recursive: true })
+  await writeFile(join(configDir, 'settings.json'), JSON.stringify(settings, null, 2))
+  const extensionsDataDir = join(xdg.XDG_DATA_HOME, applicationName, 'extensions')
+  await mkdir(extensionsDataDir, { recursive: true })
+  await writeFile(
+    join(extensionsDataDir, 'disabled-extensions.json'),
+    JSON.stringify({ disabledExtensions, enabledExtensions: [] }, null, 2),
+  )
+  const env: Record<string, string> = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) {
+      env[key] = value
+    }
+  }
+  delete env.ELECTRON_RUN_AS_NODE
+  Object.assign(env, xdg)
+  const app = await _electron.launch({
+    args: ['--no-sandbox', `--user-data-dir=${join(profile, 'chromium')}`, workspace],
+    env,
+    executablePath: getExecutablePath(paths.app),
+    timeout: 60_000,
+  })
+  const logs: string[] = []
+  const child = app.process()
+  child.stdout?.on('data', (data) => logs.push(`[stdout] ${data}`))
+  child.stderr?.on('data', (data) => logs.push(`[stderr] ${data}`))
+  app.on('window', (window) => {
+    window.on('console', (message) => logs.push(`[console.${message.type()}] ${message.text()}`))
+    window.on('pageerror', (error) => logs.push(`[pageerror] ${error.stack || error}`))
+  })
+  const dispose = async () => {
+    try {
+      await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 10_000))])
+    } finally {
+      try {
+        app.process().kill('SIGKILL')
+      } catch {
+        // already exited
+      }
+      await rm(profile, { force: true, maxRetries: 3, recursive: true })
+    }
+  }
+  try {
+    // The app must use the isolated profile, never the user's real settings.
+    const childXdg = await app.evaluate(() => ({
+      XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
+      XDG_DATA_HOME: process.env.XDG_DATA_HOME,
+    }))
+    if (childXdg.XDG_CONFIG_HOME !== xdg.XDG_CONFIG_HOME || childXdg.XDG_DATA_HOME !== xdg.XDG_DATA_HOME) {
+      throw new Error(`Electron app did not use the isolated profile: ${JSON.stringify(childXdg)}`)
+    }
+    const page = await app.firstWindow({ timeout: 60_000 })
+    return { app, logs, page, profile, workspace, [Symbol.asyncDispose]: dispose }
+  } catch (error) {
+    await dispose()
+    throw error
+  }
+}

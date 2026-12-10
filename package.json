@@ -1,0 +1,44 @@
+{
+  "name": "vscode-extension-host-experiment",
+  "version": "0.0.0-dev",
+  "private": true,
+  "description": "Experiment: run VS Code extensions in Lvce Editor through a Node-based, VS Code-compatible extension host",
+  "license": "MIT",
+  "author": "Lvce Editor",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.ts",
+    "download-extensions": "node scripts/downloadVscodeExtensions.ts",
+    "prepare-app": "node scripts/prepareApp.ts",
+    "e2e": "node e2e/run.ts",
+    "format": "prettier --write .",
+    "lint": "prettier --check .",
+    "test": "node --test 'test/*.test.ts'",
+    "type-check": "tsc",
+    "test:integration": "node --test --test-concurrency=1 'test/integration/*.test.ts'"
+  },
+  "prettier": {
+    "semi": false,
+    "singleQuote": true,
+    "printWidth": 120
+  },
+  "dependencies": {
+    "@lvce-editor/api": "9.35.2",
+    "@lvce-editor/rpc": "6.19.2",
+    "vscode-uri": "^3.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
+    "playwright": "^1.65.2",
+    "prettier": "^3.5.3",
+    "typescript": "^6.0.0"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "overrides": {
+    "@lvce-editor/rpc": "6.19.2",
+    "@lvce-editor/rpc-registry": "9.66.0"
+  }
+}
