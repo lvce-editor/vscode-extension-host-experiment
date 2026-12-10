@@ -67,6 +67,13 @@ Making them work needed these changes to the host:
 - Even Better TOML 0.21.2 cannot decode the current schema catalog. It then
   publishes no diagnostics at all, so the host defaults
   `evenBetterToml.schema.enabled` to `false`.
+- **Telemetry is off.** The host reports `env.isTelemetryEnabled` as false
+  and defaults `telemetry.telemetryLevel` to `off`, as VS Code does when
+  telemetry is turned off. Otherwise the YAML extension shows a telemetry
+  opt-in prompt on first start and schedules a retry every 24 hours. That
+  timer kept the integration test process alive. The integration test uses a
+  fresh storage directory and reports any timer, worker or process that is
+  still alive after dispose.
 
 Language servers can answer the first request before they have analyzed the
 document (Bash IDE), as in VS Code. The e2e tests therefore reopen the

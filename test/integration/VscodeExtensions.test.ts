@@ -15,14 +15,18 @@ import { describeLiveResources, trackResources } from './ResourceTracker.ts'
 
 let host: ExtensionHost
 let workspace: string
+let storage: string
 
 before(async () => {
   trackResources()
   await downloadVscodeExtensions()
   workspace = await mkdtemp(join(tmpdir(), 'vscode-extension-host-test-'))
+  storage = await mkdtemp(join(tmpdir(), 'vscode-extension-host-storage-'))
   host = new ExtensionHost({
     extensionsPath: paths.vscodeExtensions,
     settings: defaultSettings,
+    // A fresh storage directory, like a first start, so that state of earlier runs cannot hide problems.
+    storagePath: storage,
     workspaceFolder: workspace,
   })
   installVscodeModule(host)
@@ -50,6 +54,7 @@ const describeHandle = (handle: any): string => {
 after(async () => {
   await host?.dispose()
   await rm(workspace, { force: true, recursive: true })
+  await rm(storage, { force: true, recursive: true })
   setTimeout(() => {
     const handles = (process as any)._getActiveHandles() as unknown[]
     console.error(
