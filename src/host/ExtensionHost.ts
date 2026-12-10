@@ -828,6 +828,8 @@ export class ExtensionHost {
       return command(...args)
     }
     switch (id) {
+      case 'vscode.executeDocumentSymbolProvider':
+        return this.#executeDocumentSymbolProvider(args[0])
       case 'setContext':
       case 'vscode.open':
       case 'workbench.action.reloadWindow':
@@ -836,6 +838,27 @@ export class ExtensionHost {
         this.#onMissing(`commands.executeCommand(${id})`)
         return undefined
     }
+  }
+
+  // Like VS Code, returns the symbols of all matching providers for an open
+  // document. Emmet uses it in JavaScript and TypeScript files so that it does
+  // not offer abbreviations that are names of symbols.
+  async #executeDocumentSymbolProvider(uri: unknown): Promise<any[]> {
+    const document = this.documents.get(String(uri))
+    if (!document) {
+      return []
+    }
+    const source = new CancellationTokenSource()
+    const results = await Promise.all(
+      this.getProviders<any>('DocumentSymbolProvider', document).map(async ({ provider }) => {
+        try {
+          return (await provider.provideDocumentSymbols(document, source.token)) || []
+        } catch {
+          return []
+        }
+      }),
+    )
+    return results.flat()
   }
 
   #createApi(): any {

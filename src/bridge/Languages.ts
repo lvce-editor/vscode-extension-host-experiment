@@ -3,9 +3,13 @@
 export const completionLanguages = [
   'html',
   'css',
+  'scss',
+  'less',
   'typescript',
+  'typescriptreact',
   'javascript',
   'json',
+  'jsonc',
   'php',
   'markdown',
   'yaml',
@@ -15,14 +19,31 @@ export const completionLanguages = [
   'editorconfig',
 ]
 
-export const diagnosticLanguages = ['css', 'typescript', 'javascript', 'json', 'yaml', 'markdown', 'toml', 'python']
+export const diagnosticLanguages = [
+  'css',
+  'scss',
+  'less',
+  'typescript',
+  'typescriptreact',
+  'javascript',
+  'json',
+  'jsonc',
+  'yaml',
+  'markdown',
+  'toml',
+  'python',
+]
 
 export const hoverLanguages = [
   'html',
   'css',
+  'scss',
+  'less',
   'typescript',
+  'typescriptreact',
   'javascript',
   'json',
+  'jsonc',
   'php',
   'yaml',
   'toml',
