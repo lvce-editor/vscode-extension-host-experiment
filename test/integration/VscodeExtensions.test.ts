@@ -11,11 +11,13 @@ import { downloadVscodeExtensions } from '../../scripts/downloadVscodeExtensions
 import { defaultSettings } from '../../src/host/CommandMap.ts'
 import { ExtensionHost, installVscodeModule } from '../../src/host/ExtensionHost.ts'
 import { provideCompletions, provideDiagnostics, provideHover } from '../../src/host/LanguageFeatures.ts'
+import { describeLiveResources, trackResources } from './ResourceTracker.ts'
 
 let host: ExtensionHost
 let workspace: string
 
 before(async () => {
+  trackResources()
   await downloadVscodeExtensions()
   workspace = await mkdtemp(join(tmpdir(), 'vscode-extension-host-test-'))
   host = new ExtensionHost({
@@ -53,7 +55,8 @@ after(async () => {
     console.error(
       `The extension host did not release all resources ${exitTimeout}ms after dispose:\n` +
         `resources: ${process.getActiveResourcesInfo().join(', ')}\n` +
-        handles.map((handle) => `  ${describeHandle(handle)}`).join('\n'),
+        handles.map((handle) => `  ${describeHandle(handle)}`).join('\n') +
+        `\n${describeLiveResources().join('\n\n')}`,
     )
     process.exit(1)
   }, exitTimeout).unref()
