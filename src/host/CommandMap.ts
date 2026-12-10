@@ -1,0 +1,96 @@
+// Commands that the Lvce Editor bridge extension invokes over JSON-RPC.
+import { pathToFileURL } from 'node:url'
+import { ExtensionHost, installVscodeModule } from './ExtensionHost.ts'
+import * as LanguageFeatures from './LanguageFeatures.ts'
+
+export interface InitializeOptions {
+  readonly extensionsPath: string
+  readonly workspaceFolder?: string
+  readonly settings?: Record<string, unknown>
+}
+
+const state: { host: ExtensionHost | undefined; starting: Promise<ExtensionHost> | undefined } = {
+  host: undefined,
+  starting: undefined,
+}
+
+// Lvce Editor passes file uris or absolute paths, depending on the caller.
+export const toUri = (uriOrPath: string): string => {
+  if (uriOrPath.startsWith('/')) {
+    return pathToFileURL(uriOrPath).href
+  }
+  return uriOrPath
+}
+
+const toPath = (uriOrPath: string | undefined): string | undefined => {
+  if (!uriOrPath) {
+    return undefined
+  }
+  if (uriOrPath.startsWith('file://')) {
+    return decodeURIComponent(new URL(uriOrPath).pathname)
+  }
+  return uriOrPath.startsWith('/') ? uriOrPath : undefined
+}
+
+export const initialize = async (options: InitializeOptions): Promise<void> => {
+  if (state.starting) {
+    await state.starting
+    return
+  }
+  state.starting = (async () => {
+    const workspaceFolder = toPath(options.workspaceFolder)
+    const host = new ExtensionHost({
+      extensionsPath: options.extensionsPath,
+      log: (message) => console.error(message),
+      settings: options.settings,
+      ...(workspaceFolder && { workspaceFolder }),
+    })
+    installVscodeModule(host)
+    // Child processes forked by language clients must run as Node, not Electron.
+    process.env.ELECTRON_RUN_AS_NODE = '1'
+    await host.start()
+    state.host = host
+    return host
+  })()
+  await state.starting
+}
+
+const getHost = async (): Promise<ExtensionHost> => {
+  if (!state.starting) {
+    throw new Error('VS Code extension host is not initialized')
+  }
+  return state.starting
+}
+
+export const provideCompletions = async (uri: string, languageId: string, text: string, offset: number) => {
+  return LanguageFeatures.provideCompletions(await getHost(), toUri(uri), languageId, text, offset)
+}
+
+export const provideDiagnostics = async (uri: string, languageId: string, text: string) => {
+  return LanguageFeatures.provideDiagnostics(await getHost(), toUri(uri), languageId, text)
+}
+
+export const provideHover = async (uri: string, languageId: string, text: string, offset: number) => {
+  return LanguageFeatures.provideHover(await getHost(), toUri(uri), languageId, text, offset)
+}
+
+export const getStatus = async () => {
+  const host = state.host
+  if (!host) {
+    return { initialized: false }
+  }
+  return {
+    extensions: host.descriptions.map((description) => ({ active: host.isActive(description.id), id: description.id })),
+    initialized: true,
+    logs: host.logs.slice(-200),
+    missingApi: [...host.missingApi],
+  }
+}
+
+export const commandMap = {
+  'VscodeExtensionHost.getStatus': getStatus,
+  'VscodeExtensionHost.initialize': initialize,
+  'VscodeExtensionHost.provideCompletions': provideCompletions,
+  'VscodeExtensionHost.provideDiagnostics': provideDiagnostics,
+  'VscodeExtensionHost.provideHover': provideHover,
+}
