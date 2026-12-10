@@ -23,11 +23,20 @@ export interface LaunchedApp extends AsyncDisposable {
   readonly logs: string[]
 }
 
-export const launch = async ({
-  disabledExtensions = [],
-  files,
-  settings = {},
-}: LaunchOptions): Promise<LaunchedApp> => {
+export interface VideoOptions {
+  // Destination of the recorded .webm file, written when the video is stopped.
+  readonly path: string
+}
+
+// Playwright's Electron launcher does not accept recordVideo, so the window is
+// recorded with a page screencast. It is stopped before the app is closed, which
+// finalizes the file without racing the shutdown.
+const videoSize = { height: 720, width: 1280 }
+
+export const launch = async (
+  { disabledExtensions = [], files, settings = {} }: LaunchOptions,
+  video?: VideoOptions,
+): Promise<LaunchedApp> => {
   // Outside of this repository, so that the workspace is not inside a git checkout.
   const profile = await mkdtemp(join(tmpdir(), 'lvce-vscode-experiment-e2e-'))
   const workspace = join(profile, 'workspace')
@@ -75,16 +84,28 @@ export const launch = async ({
     window.on('console', (message) => logs.push(`[console.${message.type()}] ${message.text()}`))
     window.on('pageerror', (error) => logs.push(`[pageerror] ${error.stack || error}`))
   })
+  let page: Page | undefined
+  let videoActive = false
+  const stopVideo = async () => {
+    if (videoActive && page) {
+      videoActive = false
+      await page.screencast.stop()
+    }
+  }
   const dispose = async () => {
     try {
-      await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 10_000))])
+      await stopVideo()
     } finally {
       try {
-        app.process().kill('SIGKILL')
-      } catch {
-        // already exited
+        await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 10_000))])
+      } finally {
+        try {
+          app.process().kill('SIGKILL')
+        } catch {
+          // already exited
+        }
+        await rm(profile, { force: true, maxRetries: 3, recursive: true })
       }
-      await rm(profile, { force: true, maxRetries: 3, recursive: true })
     }
   }
   try {
@@ -96,7 +117,11 @@ export const launch = async ({
     if (childXdg.XDG_CONFIG_HOME !== xdg.XDG_CONFIG_HOME || childXdg.XDG_DATA_HOME !== xdg.XDG_DATA_HOME) {
       throw new Error(`Electron app did not use the isolated profile: ${JSON.stringify(childXdg)}`)
     }
-    const page = await app.firstWindow({ timeout: 60_000 })
+    page = await app.firstWindow({ timeout: 60_000 })
+    if (video) {
+      await page.screencast.start({ path: video.path, size: videoSize })
+      videoActive = true
+    }
     return { app, logs, page, profile, workspace, [Symbol.asyncDispose]: dispose }
   } catch (error) {
     await dispose()
