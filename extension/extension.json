@@ -23,7 +23,40 @@
     "onLanguage:javascript",
     "onCompletion:javascript",
     "onDiagnostic:javascript",
-    "onHover:javascript"
+    "onHover:javascript",
+    "onLanguage:json",
+    "onCompletion:json",
+    "onDiagnostic:json",
+    "onHover:json",
+    "onLanguage:php",
+    "onCompletion:php",
+    "onHover:php",
+    "onLanguage:markdown",
+    "onCompletion:markdown",
+    "onDiagnostic:markdown",
+    "onLanguage:yaml",
+    "onCompletion:yaml",
+    "onDiagnostic:yaml",
+    "onHover:yaml",
+    "onLanguage:toml",
+    "onCompletion:toml",
+    "onDiagnostic:toml",
+    "onHover:toml",
+    "onLanguage:python",
+    "onCompletion:python",
+    "onDiagnostic:python",
+    "onHover:python",
+    "onLanguage:shellscript",
+    "onCompletion:shellscript",
+    "onHover:shellscript",
+    "onLanguage:editorconfig",
+    "onCompletion:editorconfig"
+  ],
+  "languages": [
+    {
+      "id": "php",
+      "extensions": [".php"]
+    }
   ],
   "rpc": [
     {
@@ -49,6 +82,38 @@
     {
       "id": "vscode-extension-host.provideCompletions.javascript",
       "languageId": "javascript"
+    },
+    {
+      "id": "vscode-extension-host.provideCompletions.json",
+      "languageId": "json"
+    },
+    {
+      "id": "vscode-extension-host.provideCompletions.php",
+      "languageId": "php"
+    },
+    {
+      "id": "vscode-extension-host.provideCompletions.markdown",
+      "languageId": "markdown"
+    },
+    {
+      "id": "vscode-extension-host.provideCompletions.yaml",
+      "languageId": "yaml"
+    },
+    {
+      "id": "vscode-extension-host.provideCompletions.toml",
+      "languageId": "toml"
+    },
+    {
+      "id": "vscode-extension-host.provideCompletions.python",
+      "languageId": "python"
+    },
+    {
+      "id": "vscode-extension-host.provideCompletions.shellscript",
+      "languageId": "shellscript"
+    },
+    {
+      "id": "vscode-extension-host.provideCompletions.editorconfig",
+      "languageId": "editorconfig"
     }
   ],
   "diagnosticProviders": [
@@ -63,6 +128,26 @@
     {
       "id": "vscode-extension-host.provideDiagnostics.javascript",
       "languageId": "javascript"
+    },
+    {
+      "id": "vscode-extension-host.provideDiagnostics.json",
+      "languageId": "json"
+    },
+    {
+      "id": "vscode-extension-host.provideDiagnostics.yaml",
+      "languageId": "yaml"
+    },
+    {
+      "id": "vscode-extension-host.provideDiagnostics.markdown",
+      "languageId": "markdown"
+    },
+    {
+      "id": "vscode-extension-host.provideDiagnostics.toml",
+      "languageId": "toml"
+    },
+    {
+      "id": "vscode-extension-host.provideDiagnostics.python",
+      "languageId": "python"
     }
   ],
   "hoverProviders": [
@@ -81,6 +166,30 @@
     {
       "id": "vscode-extension-host.provideHover.javascript",
       "languageId": "javascript"
+    },
+    {
+      "id": "vscode-extension-host.provideHover.json",
+      "languageId": "json"
+    },
+    {
+      "id": "vscode-extension-host.provideHover.php",
+      "languageId": "php"
+    },
+    {
+      "id": "vscode-extension-host.provideHover.yaml",
+      "languageId": "yaml"
+    },
+    {
+      "id": "vscode-extension-host.provideHover.toml",
+      "languageId": "toml"
+    },
+    {
+      "id": "vscode-extension-host.provideHover.python",
+      "languageId": "python"
+    },
+    {
+      "id": "vscode-extension-host.provideHover.shellscript",
+      "languageId": "shellscript"
     }
   ]
 }

@@ -9,6 +9,13 @@ export interface InitializeOptions {
   readonly settings?: Record<string, unknown>
 }
 
+// Settings applied below the user's settings. Even Better TOML 0.21.2 cannot
+// decode the current schema catalog and then publishes no diagnostics at all,
+// so its schema support is disabled.
+export const defaultSettings: Record<string, unknown> = {
+  'evenBetterToml.schema.enabled': false,
+}
+
 const state: { host: ExtensionHost | undefined; starting: Promise<ExtensionHost> | undefined } = {
   host: undefined,
   starting: undefined,
@@ -42,7 +49,7 @@ export const initialize = async (options: InitializeOptions): Promise<void> => {
     const host = new ExtensionHost({
       extensionsPath: options.extensionsPath,
       log: (message) => console.error(message),
-      settings: options.settings,
+      settings: { ...defaultSettings, ...options.settings },
       ...(workspaceFolder && { workspaceFolder }),
     })
     installVscodeModule(host)

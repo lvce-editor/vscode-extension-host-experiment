@@ -13,8 +13,8 @@ export const getLvceDownloadUrl = (): string => {
   return `https://github.com/lvce-editor/lvce-editor/releases/download/${lvce.version}/${lvce.assetName}`
 }
 
-// VS Code's built-in language extensions, as published to Open VSX from the
-// MIT-licensed Code - OSS sources.
+// VS Code's built-in extensions, as published to Open VSX from the
+// MIT-licensed Code - OSS sources, followed by third-party extensions.
 export const vscodeExtensions = [
   {
     id: 'vscode.html-language-features',
@@ -30,6 +30,62 @@ export const vscodeExtensions = [
     id: 'vscode.typescript-language-features',
     version: '1.95.3',
     sha256: 'b1494642a46d1b139ab799e2ee0ae2453bdcef6ed1a718acca034445cfd9d87f',
+  },
+  {
+    id: 'vscode.json-language-features',
+    version: '1.95.3',
+    sha256: '8436d6ffe294bfb93d517ca37c4913a40bb0e035883c7b6aed9daaf1a32f6b80',
+  },
+  {
+    id: 'vscode.php-language-features',
+    version: '1.95.3',
+    sha256: '290f1c3432b5e3dee7ab8b6b584e9f7031f334c3eb9637a90c73a40bde9c7c9e',
+  },
+  {
+    id: 'vscode.emmet',
+    version: '1.95.3',
+    sha256: 'a79634af8ed656fc2436ecc33e30a569ebbe5b1d9258fb90e0a73a90e0a89c32',
+  },
+  // Popular third-party extensions from Open VSX.
+  {
+    id: 'redhat.vscode-yaml',
+    version: '2.1.2026121008',
+    sha256: '8a4ad4a78a51d51780a607542da801d3802c7a86147649fbb65610c38357802d',
+  },
+  {
+    id: 'DavidAnson.vscode-markdownlint',
+    version: '0.63.1',
+    sha256: 'a3cfccc3714febf06b895eb70af301a8eb64ac5b14029e7527eb025558156967',
+  },
+  {
+    id: 'ms-pyright.pyright',
+    version: '1.1.402',
+    sha256: '7ffa5a8649fa800b282c25ad70ce290367e036238d52727da7cdcac3d57439e9',
+  },
+  {
+    id: 'tamasfe.even-better-toml',
+    version: '0.21.2',
+    sha256: 'f3dc44f1c551edef397a79f0f8c5db4066c6a547e210b5c3cec4400bf173b008',
+  },
+  {
+    id: 'mads-hartmann.bash-ide-vscode',
+    version: '1.43.2',
+    sha256: '2eb16563ed946b801a45d3d298f0ca35a268d39656ea18f33062ff9d65fc04c2',
+  },
+  {
+    id: 'EditorConfig.EditorConfig',
+    version: '0.18.2',
+    sha256: 'cbc0370ff204bc16d84a3ee6830536fc04355856fa0e895ab064e1a03cfcb84a',
+  },
+  {
+    id: 'christian-kohler.path-intellisense',
+    version: '2.8.0',
+    sha256: 'a856e4436f4d9b4b03d581ec10f826fe79eeb6cb34f5eb9d5b013fd817aeb940',
+  },
+  {
+    id: 'bierner.emojisense',
+    version: '0.10.0',
+    sha256: 'f698b36c9fb0e2c4ae9380f4016b007c6b1d4d61023db4451d70a3603a0c2377',
   },
 ] as const
 
@@ -54,6 +110,7 @@ export const lvceLanguageFeatureExtensions = [
   'builtin.language-features-html',
   'builtin.language-features-css',
   'builtin.language-features-typescript',
+  'builtin.language-features-json',
 ]
 
 // The patched app uses its own configuration and data directories.

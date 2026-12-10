@@ -24,3 +24,21 @@ export const openCompletions = async (page: Page): Promise<void> => {
 export const getCompletionItems = (page: Page) => {
   return page.locator('#Completions .EditorCompletionItem')
 }
+
+// Opens completions until an item with exactly this label appears. Language
+// servers can answer the first request before they have analyzed the
+// document, as they do in VS Code, so the request is repeated.
+export const expectCompletion = async (page: Page, label: string, timeout = 60_000): Promise<void> => {
+  const item = getCompletionItems(page).filter({
+    hasText: new RegExp(`^${label.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
+  })
+  await expect(async () => {
+    await page.keyboard.press('Escape')
+    await openCompletions(page)
+    await expect(item).toHaveCount(1, { timeout: 5000 })
+  }).toPass({ timeout })
+}
+
+export const getEditorText = (page: Page) => {
+  return page.locator('.EditorRows').first()
+}

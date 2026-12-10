@@ -1391,6 +1391,14 @@ export class ProcessExecution {
   }
 }
 
+export class CustomExecution {
+  readonly args: unknown[]
+
+  constructor(...args: unknown[]) {
+    this.args = args
+  }
+}
+
 export class Task {
   readonly args: unknown[]
   group: TaskGroup | undefined
