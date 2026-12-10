@@ -27,9 +27,36 @@ before(async () => {
   await host.start()
 })
 
+// After dispose, nothing started by the extensions may keep this process
+// alive. Otherwise report what is still open and fail instead of hanging.
+const exitTimeout = 30_000
+
+const describeHandle = (handle: any): string => {
+  const name = handle?.constructor?.name || typeof handle
+  if (handle?.spawnargs) {
+    return `${name} pid=${handle.pid} ${handle.spawnargs.join(' ')}`
+  }
+  if (name === 'Socket' && (handle.remoteAddress || handle.localAddress)) {
+    return `${name} ${handle.localAddress}:${handle.localPort} -> ${handle.remoteAddress}:${handle.remotePort}`
+  }
+  if (typeof handle?.fd === 'number') {
+    return `${name} fd=${handle.fd}`
+  }
+  return name
+}
+
 after(async () => {
   await host?.dispose()
   await rm(workspace, { force: true, recursive: true })
+  setTimeout(() => {
+    const handles = (process as any)._getActiveHandles() as unknown[]
+    console.error(
+      `The extension host did not release all resources ${exitTimeout}ms after dispose:\n` +
+        `resources: ${process.getActiveResourcesInfo().join(', ')}\n` +
+        handles.map((handle) => `  ${describeHandle(handle)}`).join('\n'),
+    )
+    process.exit(1)
+  }, exitTimeout).unref()
 })
 
 const createFile = async (name: string, text: string): Promise<string> => {
