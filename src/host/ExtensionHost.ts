@@ -10,6 +10,7 @@ import { join, relative, sep } from 'node:path'
 import { matchesGlob } from './Glob.ts'
 import { TextDocument } from './TextDocument.ts'
 import * as Types from './VscodeTypes.ts'
+import { createWebviewPanelApi, Webviews } from './Webviews.ts'
 
 const { CancellationTokenSource, Disposable, EventEmitter, Uri } = Types
 type Uri = Types.Uri
@@ -322,6 +323,9 @@ export class ExtensionHost {
   readonly onDidChangeDiagnostics = new EventEmitter<{ uris: Uri[] }>()
   // Processes started by extensions, such as language servers.
   readonly childProcesses = new Set<ChildProcess>()
+  readonly webviews: Webviews
+  // Registered with `window.registerWebviewViewProvider`, not yet shown by Lvce Editor.
+  readonly webviewViewProviders = new Map<string, unknown>()
   readonly #activated = new Map<string, Promise<ActivatedExtension | undefined>>()
   readonly #options: ExtensionHostOptions
   readonly #configurationDefaults: Record<string, unknown>
@@ -350,6 +354,10 @@ export class ExtensionHost {
         this.#languageIds.add(language.id)
       }
     }
+    this.webviews = new Webviews({
+      getWorkspaceFolders: () => (options.workspaceFolder ? [options.workspaceFolder] : []),
+      log: (message) => this.log(message),
+    })
     this.vscode = this.#createApi()
   }
 
@@ -423,6 +431,8 @@ export class ExtensionHost {
     if (!main) {
       return undefined
     }
+    // `window.createWebviewPanel` is synchronous and needs the server's origin.
+    await this.webviews.listen()
     this.log(`[vscode-extension-host] activating ${id}`)
     const require = createRequire(join(description.path, 'package.json'))
     const module = require(join(description.path, main))
@@ -462,6 +472,39 @@ export class ExtensionHost {
       child.kill()
     }
     this.childProcesses.clear()
+    await this.webviews.dispose()
+  }
+
+  // The extension whose code is calling the API, found by its stack frames.
+  getCallingExtension(): ExtensionDescription | undefined {
+    const stack = new Error().stack || ''
+    for (const description of this.descriptions) {
+      if (stack.includes(description.path + sep)) {
+        return description
+      }
+    }
+    return undefined
+  }
+
+  // Commands that extensions contribute in their package.json, for the bridge's command picker.
+  getContributedCommands(): { id: string; title: string; extensionId: string }[] {
+    const commands: { id: string; title: string; extensionId: string }[] = []
+    for (const { id: extensionId, packageJSON } of this.descriptions) {
+      for (const command of packageJSON.contributes?.commands || []) {
+        if (!command?.command || typeof command.title !== 'string') {
+          continue
+        }
+        const title = command.category ? `${command.category}: ${command.title}` : command.title
+        commands.push({ extensionId, id: command.command, title })
+      }
+    }
+    return commands
+  }
+
+  // Runs a command like VS Code does from the command palette: activates its extension first.
+  async runCommand(id: string, ...args: any[]): Promise<any> {
+    await this.activateByEvent(`onCommand:${id}`)
+    return this.executeCommand(id, ...args)
   }
 
   #createContext(description: ExtensionDescription): any {
@@ -1050,12 +1093,33 @@ export class ExtensionHost {
         show() {},
       }),
       createTextEditorDecorationType: () => ({ dispose() {}, key: 'decoration' }),
+      createWebviewPanel: (viewType: string, title: string, showOptions?: any, options?: any) => {
+        const description = host.getCallingExtension()
+        const panel = host.webviews.createPanel({
+          // Without the caller, every extension directory is a resource root.
+          extensionPath: description?.path || host.#options.extensionsPath,
+          options,
+          showOptions,
+          title,
+          viewType,
+        })
+        host.log(`[webviews] created panel ${viewType} (${description?.id || 'unknown extension'})`)
+        return createWebviewPanelApi(host.webviews, panel)
+      },
       onDidChangeActiveColorTheme: Types.noneEvent,
       onDidChangeActiveTextEditor: host.#onDidChangeActiveTextEditor.event,
       onDidChangeTextEditorSelection: Types.noneEvent,
       onDidChangeTextEditorVisibleRanges: Types.noneEvent,
       onDidChangeVisibleTextEditors: host.#onDidChangeVisibleTextEditors.event,
       onDidChangeWindowState: Types.noneEvent,
+      // Panels are not restored after a restart, so serializers are never called.
+      registerWebviewPanelSerializer: () => new Disposable(() => {}),
+      registerWebviewViewProvider: (viewId: string, provider: unknown) => {
+        host.webviewViewProviders.set(viewId, provider)
+        return new Disposable(() => {
+          host.webviewViewProviders.delete(viewId)
+        })
+      },
       showErrorMessage: (message: string) => {
         host.log(`[window] error: ${message}`)
         return Promise.resolve(undefined)

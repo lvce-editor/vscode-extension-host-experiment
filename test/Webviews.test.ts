@@ -1,0 +1,253 @@
+// Runs the webview sample extension (test/fixtures) in the Node host and plays
+// the part of Lvce Editor's outer webview frame over HTTP.
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { type IncomingHttpHeaders, type IncomingMessage, request as httpRequest } from 'node:http'
+import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { ExtensionHost, installVscodeModule } from '../src/host/ExtensionHost.ts'
+import { getNonce, injectApiScript, webviewFileExtension } from '../src/host/Webviews.ts'
+
+const extensionsPath = fileURLToPath(new URL('fixtures/vscode-extensions', import.meta.url))
+
+let host: ExtensionHost
+let workspace: string
+let storage: string
+
+before(async () => {
+  workspace = await mkdtemp(join(tmpdir(), 'vscode-webviews-test-'))
+  storage = await mkdtemp(join(tmpdir(), 'vscode-webviews-storage-'))
+  host = new ExtensionHost({ extensionsPath, storagePath: storage, workspaceFolder: workspace })
+  installVscodeModule(host)
+  await host.start()
+})
+
+after(async () => {
+  await host?.dispose()
+  await rm(workspace, { force: true, recursive: true })
+  await rm(storage, { force: true, recursive: true })
+})
+
+interface Response {
+  readonly status: number
+  readonly headers: IncomingHttpHeaders
+  readonly stream: IncomingMessage
+  text(): Promise<string>
+  json(): Promise<any>
+}
+
+// Browsers resolve every subdomain of localhost to the loopback address. Node
+// may not, so requests go to 127.0.0.1 with the url's host in the Host header.
+const request = (
+  url: string,
+  { body, host, method = 'GET' }: { body?: string; host?: string; method?: string } = {},
+) => {
+  const { pathname, port, search } = new URL(url)
+  return new Promise<Response>((resolve, reject) => {
+    const outgoing = httpRequest(
+      { headers: { host: host ?? new URL(url).host }, host: '127.0.0.1', method, path: pathname + search, port },
+      (stream) => {
+        const text = async () => {
+          let result = ''
+          stream.setEncoding('utf8')
+          for await (const chunk of stream) {
+            result += chunk
+          }
+          return result
+        }
+        resolve({
+          headers: stream.headers,
+          json: async () => JSON.parse(await text()),
+          status: stream.statusCode!,
+          stream,
+          text,
+        })
+      },
+    )
+    outgoing.on('error', reject)
+    outgoing.end(body)
+  })
+}
+
+const getText = async (url: string): Promise<string> => {
+  const response = await request(url)
+  assert.equal(response.status, 200, url)
+  return response.text()
+}
+
+// Reads server-sent events from the panel's event stream.
+const connectEvents = async (url: string) => {
+  const response = await request(url)
+  assert.equal(response.headers['content-type'], 'text/event-stream')
+  const { stream } = response
+  stream.setEncoding('utf8')
+  const iterator = stream[Symbol.asyncIterator]()
+  let buffer = ''
+  const next = async (): Promise<any> => {
+    for (;;) {
+      const index = buffer.indexOf('\n\n')
+      if (index !== -1) {
+        const block = buffer.slice(0, index)
+        buffer = buffer.slice(index + 2)
+        const data = block
+          .split('\n')
+          .filter((line) => line.startsWith('data: '))
+          .map((line) => line.slice('data: '.length))
+          .join('\n')
+        if (data) {
+          return JSON.parse(data)
+        }
+        continue
+      }
+      const { done, value } = await iterator.next()
+      if (done) {
+        throw new Error('event stream ended')
+      }
+      buffer += value
+    }
+  }
+  return { close: () => stream.destroy(), next }
+}
+
+const post = async (url: string, body: unknown): Promise<void> => {
+  const response = await request(url, { body: JSON.stringify(body), method: 'POST' })
+  assert.equal(response.status, 204)
+}
+
+test('the api script is inserted with the nonce of the webview', () => {
+  const html = `<html><head><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-abc+/='"></head></html>`
+  assert.equal(getNonce(html), 'abc+/=')
+  assert.equal(
+    injectApiScript(html, 'vscode-api.js'),
+    `<html><head><script src="vscode-api.js" nonce="abc+/="></script><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-abc+/='"></head></html>`,
+  )
+  assert.equal(injectApiScript('<p>no head</p>', 'a.js'), '<script src="a.js"></script><p>no head</p>')
+  assert.equal(
+    injectApiScript('<HTML lang="en"><body></body></HTML>', 'a.js'),
+    '<HTML lang="en"><head><script src="a.js"></script></head><body></body></HTML>',
+  )
+})
+
+test('the bridge can list and run contributed commands', () => {
+  assert.deepEqual(host.getContributedCommands(), [
+    {
+      extensionId: 'lvce-experiment.webview-sample',
+      id: 'webviewSample.open',
+      title: 'Webview Sample: Open Webview Sample',
+    },
+  ])
+})
+
+test('a webview panel serves its html and resources and exchanges messages', async () => {
+  const windowEvents = host.webviews.waitForWindowEvents()
+  assert.equal(await host.runCommand('webviewSample.open'), 'webviewSample')
+  const [openEvent] = await windowEvents
+  assert.equal(openEvent.type, 'open')
+  assert.ok(openEvent.uri.endsWith(`Webview Sample${webviewFileExtension}`), openEvent.uri)
+
+  // The worker of the Lvce webview reads this file.
+  const { title, url } = JSON.parse(await readFile(openEvent.uri, 'utf8'))
+  assert.equal(title, 'Webview Sample')
+  assert.match(url, /^http:\/\/[0-9a-f]{32}\.localhost:\d+\/$/)
+  const origin = new URL(url).origin
+
+  const info = await (await request(`${url}info`)).json()
+  assert.equal(info.enableScripts, true)
+
+  const html = await getText(`${url}index.html`)
+  const nonce = getNonce(html)
+  assert.ok(nonce)
+  assert.ok(html.includes(`<head><script src="vscode-api.js" nonce="${nonce}"></script>`))
+  assert.ok(html.includes(`style-src ${origin};`), 'cspSource is the origin of the panel')
+  assert.equal(await getText(url), html)
+
+  const apiScript = await getText(`${url}vscode-api.js`)
+  assert.ok(apiScript.includes('globalThis.acquireVsCodeApi'))
+
+  // asWebviewUri resources inside the localResourceRoots.
+  const styleUrl = /<link href="([^"]+)"/.exec(html)![1]
+  assert.ok(styleUrl.startsWith(`${url}file/`), styleUrl)
+  const style = await request(styleUrl)
+  assert.equal(style.status, 200)
+  assert.equal(style.headers['content-type'], 'text/css; charset=utf-8')
+  assert.match(await style.text(), /rgb\(0, 128, 0\)/)
+
+  // Files outside of the localResourceRoots are not served.
+  const outside = join(workspace, 'secret.txt')
+  await writeFile(outside, 'secret')
+  assert.equal((await request(`${url}file${outside}`)).status, 403)
+  assert.equal((await request(`${url}file${join(extensionsPath, 'webview-sample/package.json')}`)).status, 403)
+  assert.equal((await request(`${url}file/..%2f..%2fetc%2fpasswd`)).status, 403)
+  // Only the panel's own host is answered.
+  assert.equal((await request(`${url}index.html`, { host: `127.0.0.1:${new URL(url).port}` })).status, 404)
+  assert.equal((await request(`${url}index.html`, { host: `localhost:${new URL(url).port}` })).status, 404)
+  assert.equal(
+    (await request(`${url}index.html`, { host: `${'0'.repeat(32)}.localhost:${new URL(url).port}` })).status,
+    404,
+  )
+
+  const panel = host.webviews.panels[0]
+  const events = await connectEvents(`${url}events`)
+  try {
+    assert.equal(panel.visible, true)
+    // webview -> extension -> webview
+    await post(`${url}message`, { data: { type: 'ready' }, type: 'message' })
+    assert.deepEqual(await events.next(), {
+      data: { text: 'Hello from lvce-experiment.webview-sample', type: 'greeting' },
+      type: 'message',
+    })
+    await post(`${url}message`, { data: { amount: 2, type: 'increment' }, type: 'message' })
+    assert.deepEqual(await events.next(), { data: { count: 2, type: 'count' }, type: 'message' })
+
+    // setState is returned by getState after the frame reloads.
+    await post(`${url}message`, { state: { count: 2 }, type: 'setState' })
+    assert.ok((await getText(`${url}vscode-api.js`)).includes('let state = {"count":2}'))
+
+    // Setting the html again reloads the frame.
+    panel.panel.webview.html = '<p>changed</p>'
+    assert.deepEqual(await events.next(), { type: 'html', version: 2 })
+    assert.equal(await getText(`${url}index.html`), '<script src="vscode-api.js"></script><p>changed</p>')
+  } finally {
+    events.close()
+  }
+
+  // Disposing the panel closes its tab.
+  let disposed = false
+  panel.panel.onDidDispose(() => {
+    disposed = true
+  })
+  const closeEvents = host.webviews.waitForWindowEvents()
+  panel.panel.dispose()
+  assert.equal(disposed, true)
+  assert.deepEqual(await closeEvents, [{ type: 'close', uri: openEvent.uri }])
+  assert.equal((await request(`${url}index.html`)).status, 404)
+  assert.equal(host.missingApi.size, 0, [...host.missingApi].join(', '))
+})
+
+test('each panel has its own origin', async () => {
+  const first = host.vscode.window.createWebviewPanel('first', 'First', 1, {})
+  const second = host.vscode.window.createWebviewPanel('second', 'Second / Title', 1, {})
+  try {
+    assert.match(first.webview.cspSource, /^http:\/\/[0-9a-f]{32}\.localhost:\d+$/)
+    assert.notEqual(first.webview.cspSource, second.webview.cspSource)
+    const [, secondPanel] = host.webviews.panels
+    // Characters that file names cannot contain are replaced.
+    assert.ok(secondPanel.uri.endsWith(`Second _ Title${webviewFileExtension}`), secondPanel.uri)
+    // Requests are routed by host, so each host serves only its own panel.
+    const secondHost = new URL(second.webview.cspSource).host
+    const firstUrl = `${first.webview.cspSource}/index.html`
+    assert.equal((await request(firstUrl)).status, 200)
+    assert.equal((await request(firstUrl, { host: secondHost })).status, 200)
+    second.webview.html = '<p>second</p>'
+    assert.equal(
+      await (await request(firstUrl, { host: secondHost })).text(),
+      '<script src="vscode-api.js"></script><p>second</p>',
+    )
+  } finally {
+    first.dispose()
+    second.dispose()
+  }
+  assert.equal(host.webviews.panels.length, 0)
+})

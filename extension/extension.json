@@ -66,12 +66,20 @@
     "onCompletion:shellscript",
     "onHover:shellscript",
     "onLanguage:editorconfig",
-    "onCompletion:editorconfig"
+    "onCompletion:editorconfig",
+    "onCommand:vscodeExtensionHost.runCommand",
+    "onWebView:vscode-extension-host.webview"
   ],
   "languages": [
     {
       "id": "php",
       "extensions": [".php"]
+    }
+  ],
+  "commands": [
+    {
+      "id": "vscodeExtensionHost.runCommand",
+      "label": "VS Code Extension Host: Run Command"
     }
   ],
   "rpc": [
@@ -80,6 +88,41 @@
       "type": "node-process",
       "name": "VS Code Extension Host",
       "url": "node/vscodeExtensionHostMain.js"
+    },
+    {
+      "id": "vscode-extension-host.webview-worker",
+      "type": "web-worker-2",
+      "name": "VS Code Webview Worker",
+      "url": "dist/webviewWorkerMain.js",
+      "contentSecurityPolicy": ["default-src 'none'"]
+    }
+  ],
+  "webViews": [
+    {
+      "id": "vscode-extension-host.webview",
+      "rpc": "vscode-extension-host.webview-worker",
+      "selector": [".vscode-webview"],
+      "contentSecurityPolicy": [
+        "default-src 'none'",
+        "script-src 'self'",
+        "style-src 'self'",
+        "connect-src http://*.localhost:*",
+        "frame-src http://*.localhost:*"
+      ],
+      "elements": [
+        {
+          "type": "title",
+          "value": "VS Code Webview"
+        },
+        {
+          "type": "script",
+          "path": "dist/webviewHost.js"
+        },
+        {
+          "type": "css",
+          "path": "media/webviewHost.css"
+        }
+      ]
     }
   ],
   "completionProviders": [
