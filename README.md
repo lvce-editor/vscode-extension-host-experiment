@@ -124,7 +124,8 @@ written to `.tmp/e2e-artifacts`. CI runs all of this on `ubuntu-24.04`.
 With `E2E_RECORD_VIDEO=1` (set in CI), each test is also recorded to
 `.tmp/e2e-videos/<test>.webm`, next to `results.json` and an `index.html` page
 that plays every recording with its pass/fail status. Recording is off by
-default, so local runs are unchanged. On pushes to `main`, CI publishes these
+default, so local runs are unchanged. Recording needs Playwright's ffmpeg
+binary (`npx playwright install ffmpeg`), which CI installs first. On pushes to `main`, CI publishes these
 recordings, including those of failing runs, to GitHub Pages at
 https://lvce-editor.github.io/vscode-extension-host-experiment/.
 

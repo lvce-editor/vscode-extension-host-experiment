@@ -40,6 +40,8 @@ jobs:
         run: npm run test:integration
       - name: Prepare patched Lvce Editor app
         run: npm run prepare-app
+      - name: Install Playwright ffmpeg (video recording)
+        run: npx playwright install ffmpeg
       - name: E2E tests (Electron)
         id: e2e
         env:
