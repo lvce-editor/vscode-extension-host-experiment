@@ -96,6 +96,48 @@ test('css completions and diagnostics', async () => {
   )
 })
 
+test('scss and less completions, diagnostics and hover (vscode.css-language-features)', async () => {
+  for (const languageId of ['scss', 'less']) {
+    const text = '.card {\n  .title {\n    backgr'
+    const uri = await createFile(`style.${languageId}`, text)
+    const items = await provideCompletions(host, uri, languageId, text, text.length)
+    assert.ok(labels(items).includes('background-color'), `expected ${languageId} completions`)
+    const invalid = '.card {\n  color: ;\n}\n'
+    const diagnostics = await provideDiagnostics(
+      host,
+      await createFile(`invalid.${languageId}`, invalid),
+      languageId,
+      invalid,
+    )
+    assert.deepEqual(
+      diagnostics.map(({ message, rowIndex, type }) => ({ message, rowIndex, type })),
+      [{ message: 'property value expected', rowIndex: 1, type: 'error' }],
+    )
+    const hover = await provideHover(host, await createFile(`hover.${languageId}`, invalid), languageId, invalid, 12)
+    assert.match(hover?.documentation || '', /Sets the color of an element/)
+  }
+})
+
+test(
+  'tsx and jsonc (vscode.typescript-language-features, vscode.json-language-features)',
+  { timeout: 120_000 },
+  async () => {
+    const tsx = 'const text = "abc"\ntext.toUpp'
+    const tsxUri = await createFile('App.tsx', tsx)
+    const items = await eventually(
+      () => provideCompletions(host, tsxUri, 'typescriptreact', tsx, tsx.length),
+      (result) => labels(result).includes('toUpperCase'),
+    )
+    assert.ok(labels(items).includes('toUpperCase'))
+    const jsonc = '{\n  // comments are allowed in jsonc\n  "a": 1\n  "b": 2\n}\n'
+    const diagnostics = await provideDiagnostics(host, await createFile('settings.jsonc', jsonc), 'jsonc', jsonc)
+    assert.deepEqual(
+      diagnostics.map(({ message, rowIndex, type }) => ({ message, rowIndex, type })),
+      [{ message: 'Expected comma', rowIndex: 3, type: 'error' }],
+    )
+  },
+)
+
 test('typescript completions and diagnostics', { timeout: 120_000 }, async () => {
   const text = 'const message = "hello"\nmessage.toUpp'
   const uri = await createFile('main.ts', text)

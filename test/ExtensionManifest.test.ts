@@ -7,6 +7,7 @@ import {
   diagnosticLanguages,
   hoverLanguages,
 } from '../src/bridge/Languages.ts'
+import { webviewFileExtension } from '../src/host/Webviews.ts'
 
 const manifest = JSON.parse(readFileSync(new URL('../extension/extension.json', import.meta.url), 'utf8'))
 
@@ -30,6 +31,21 @@ test('extension.json activates the bridge for every provider', () => {
     ...diagnosticLanguages.map((id) => `onDiagnostic:${id}`),
     ...hoverLanguages.map((id) => `onHover:${id}`),
     ...[...completionLanguages, ...diagnosticLanguages, ...hoverLanguages].map((id) => `onLanguage:${id}`),
+    'onCommand:vscodeExtensionHost.runCommand',
+    'onWebView:vscode-extension-host.webview',
   ]
   assert.deepEqual([...new Set(manifest.activation)].sort(), [...new Set(expected)].sort())
+})
+
+test('extension.json declares the webview for VS Code webview panels', () => {
+  const [webView] = manifest.webViews
+  assert.equal(manifest.webViews.length, 1)
+  assert.equal(webView.id, 'vscode-extension-host.webview')
+  assert.deepEqual(webView.selector, [webviewFileExtension])
+  const rpc = manifest.rpc.find((item: { id: string }) => item.id === webView.rpc)
+  assert.equal(rpc?.type, 'web-worker-2')
+  assert.equal(rpc?.url, 'dist/webviewWorkerMain.js')
+  assert.deepEqual(manifest.commands, [
+    { id: 'vscodeExtensionHost.runCommand', label: 'VS Code Extension Host: Run Command' },
+  ])
 })

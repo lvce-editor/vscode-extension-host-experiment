@@ -33,6 +33,25 @@ export interface VideoOptions {
 // finalizes the file without racing the shutdown.
 const videoSize = { height: 720, width: 1280 }
 
+// Resizes the main window's content area and waits until the page reports the same
+// inner size, so the first screencast frames already show the full editor.
+const setContentSize = async (app: ElectronApplication, page: Page, size: typeof videoSize): Promise<void> => {
+  await app.evaluate(({ BrowserWindow }, { height, width }) => {
+    BrowserWindow.getAllWindows()[0].setContentSize(width, height)
+  }, size)
+  const deadline = Date.now() + 10_000
+  for (;;) {
+    const inner = await page.evaluate(() => ({ height: window.innerHeight, width: window.innerWidth }))
+    if (inner.width === size.width && inner.height === size.height) {
+      return
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`Window did not resize to ${size.width}x${size.height}: ${JSON.stringify(inner)}`)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+}
+
 export const launch = async (
   { disabledExtensions = [], files, settings = {} }: LaunchOptions,
   video?: VideoOptions,
@@ -119,6 +138,9 @@ export const launch = async (
     }
     page = await app.firstWindow({ timeout: 60_000 })
     if (video) {
+      // Electron opens the window at its default size (800x1024 on the CI screen), which
+      // leaves the rest of the 1280x720 screencast grey. Size the content area first.
+      await setContentSize(app, page, videoSize)
       await page.screencast.start({ path: video.path, size: videoSize })
       videoActive = true
     }

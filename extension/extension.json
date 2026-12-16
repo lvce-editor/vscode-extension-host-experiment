@@ -16,10 +16,22 @@
     "onCompletion:css",
     "onDiagnostic:css",
     "onHover:css",
+    "onLanguage:scss",
+    "onCompletion:scss",
+    "onDiagnostic:scss",
+    "onHover:scss",
+    "onLanguage:less",
+    "onCompletion:less",
+    "onDiagnostic:less",
+    "onHover:less",
     "onLanguage:typescript",
     "onCompletion:typescript",
     "onDiagnostic:typescript",
     "onHover:typescript",
+    "onLanguage:typescriptreact",
+    "onCompletion:typescriptreact",
+    "onDiagnostic:typescriptreact",
+    "onHover:typescriptreact",
     "onLanguage:javascript",
     "onCompletion:javascript",
     "onDiagnostic:javascript",
@@ -28,6 +40,10 @@
     "onCompletion:json",
     "onDiagnostic:json",
     "onHover:json",
+    "onLanguage:jsonc",
+    "onCompletion:jsonc",
+    "onDiagnostic:jsonc",
+    "onHover:jsonc",
     "onLanguage:php",
     "onCompletion:php",
     "onHover:php",
@@ -50,12 +66,20 @@
     "onCompletion:shellscript",
     "onHover:shellscript",
     "onLanguage:editorconfig",
-    "onCompletion:editorconfig"
+    "onCompletion:editorconfig",
+    "onCommand:vscodeExtensionHost.runCommand",
+    "onWebView:vscode-extension-host.webview"
   ],
   "languages": [
     {
       "id": "php",
       "extensions": [".php"]
+    }
+  ],
+  "commands": [
+    {
+      "id": "vscodeExtensionHost.runCommand",
+      "label": "VS Code Extension Host: Run Command"
     }
   ],
   "rpc": [
@@ -64,6 +88,41 @@
       "type": "node-process",
       "name": "VS Code Extension Host",
       "url": "node/vscodeExtensionHostMain.js"
+    },
+    {
+      "id": "vscode-extension-host.webview-worker",
+      "type": "web-worker-2",
+      "name": "VS Code Webview Worker",
+      "url": "dist/webviewWorkerMain.js",
+      "contentSecurityPolicy": ["default-src 'none'"]
+    }
+  ],
+  "webViews": [
+    {
+      "id": "vscode-extension-host.webview",
+      "rpc": "vscode-extension-host.webview-worker",
+      "selector": [".vscode-webview"],
+      "contentSecurityPolicy": [
+        "default-src 'none'",
+        "script-src 'self'",
+        "style-src 'self'",
+        "connect-src http://*.localhost:*",
+        "frame-src http://*.localhost:*"
+      ],
+      "elements": [
+        {
+          "type": "title",
+          "value": "VS Code Webview"
+        },
+        {
+          "type": "script",
+          "path": "dist/webviewHost.js"
+        },
+        {
+          "type": "css",
+          "path": "media/webviewHost.css"
+        }
+      ]
     }
   ],
   "completionProviders": [
@@ -76,8 +135,20 @@
       "languageId": "css"
     },
     {
+      "id": "vscode-extension-host.provideCompletions.scss",
+      "languageId": "scss"
+    },
+    {
+      "id": "vscode-extension-host.provideCompletions.less",
+      "languageId": "less"
+    },
+    {
       "id": "vscode-extension-host.provideCompletions.typescript",
       "languageId": "typescript"
+    },
+    {
+      "id": "vscode-extension-host.provideCompletions.typescriptreact",
+      "languageId": "typescriptreact"
     },
     {
       "id": "vscode-extension-host.provideCompletions.javascript",
@@ -86,6 +157,10 @@
     {
       "id": "vscode-extension-host.provideCompletions.json",
       "languageId": "json"
+    },
+    {
+      "id": "vscode-extension-host.provideCompletions.jsonc",
+      "languageId": "jsonc"
     },
     {
       "id": "vscode-extension-host.provideCompletions.php",
@@ -122,8 +197,20 @@
       "languageId": "css"
     },
     {
+      "id": "vscode-extension-host.provideDiagnostics.scss",
+      "languageId": "scss"
+    },
+    {
+      "id": "vscode-extension-host.provideDiagnostics.less",
+      "languageId": "less"
+    },
+    {
       "id": "vscode-extension-host.provideDiagnostics.typescript",
       "languageId": "typescript"
+    },
+    {
+      "id": "vscode-extension-host.provideDiagnostics.typescriptreact",
+      "languageId": "typescriptreact"
     },
     {
       "id": "vscode-extension-host.provideDiagnostics.javascript",
@@ -132,6 +219,10 @@
     {
       "id": "vscode-extension-host.provideDiagnostics.json",
       "languageId": "json"
+    },
+    {
+      "id": "vscode-extension-host.provideDiagnostics.jsonc",
+      "languageId": "jsonc"
     },
     {
       "id": "vscode-extension-host.provideDiagnostics.yaml",
@@ -160,8 +251,20 @@
       "languageId": "css"
     },
     {
+      "id": "vscode-extension-host.provideHover.scss",
+      "languageId": "scss"
+    },
+    {
+      "id": "vscode-extension-host.provideHover.less",
+      "languageId": "less"
+    },
+    {
       "id": "vscode-extension-host.provideHover.typescript",
       "languageId": "typescript"
+    },
+    {
+      "id": "vscode-extension-host.provideHover.typescriptreact",
+      "languageId": "typescriptreact"
     },
     {
       "id": "vscode-extension-host.provideHover.javascript",
@@ -170,6 +273,10 @@
     {
       "id": "vscode-extension-host.provideHover.json",
       "languageId": "json"
+    },
+    {
+      "id": "vscode-extension-host.provideHover.jsonc",
+      "languageId": "jsonc"
     },
     {
       "id": "vscode-extension-host.provideHover.php",

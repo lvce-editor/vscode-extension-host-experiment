@@ -13,11 +13,11 @@ Yes, at least for language extensions. Unmodified builds of VS Code's
 `typescript-language-features` (1.95.3, from Open VSX) run in the experimental
 host. Inside the patched Lvce Editor they provide:
 
-| Feature     | HTML | CSS | TypeScript |
-| ----------- | ---- | --- | ---------- |
-| Completions | yes  | yes | yes        |
-| Diagnostics | n/a  | yes | yes        |
-| Hover       | yes  | yes | yes        |
+| Feature     | HTML | CSS, SCSS, Less | TypeScript, TSX | JavaScript |
+| ----------- | ---- | --------------- | --------------- | ---------- |
+| Completions | yes  | yes             | yes             | yes        |
+| Diagnostics | n/a  | yes             | yes             | yes        |
+| Hover       | yes  | yes             | yes             | yes        |
 
 Lvce Editor's own HTML, CSS, TypeScript and JSON extensions are disabled in
 these tests. A control test also disables the experimental host and checks
@@ -25,22 +25,43 @@ that no HTML completions remain. This shows the completions come from the VS
 Code extension.
 
 To check compatibility more broadly, eleven further extensions run in the same
-host. Each has an e2e test in the patched Lvce Editor (`e2e/src`) and a
-Node-level integration test (`test/integration`):
+host. Each is covered by e2e tests in the patched Lvce Editor (`e2e/src`) and a
+Node-level integration test (`test/integration`).
 
-| Extension                            | Version        | Language     | E2E test                                | Also covered by the integration test |
-| ------------------------------------ | -------------- | ------------ | --------------------------------------- | ------------------------------------ |
-| `vscode.json-language-features`      | 1.95.3         | json         | diagnostics (syntax error)              | completions from a local `$schema`   |
-| `vscode.php-language-features`       | 1.95.3         | php          | completions (`array_map`)               | hover                                |
-| `vscode.emmet`                       | 1.95.3         | html         | completions (`lorem`, inserted)         | `ul>li` abbreviation                 |
-| `redhat.vscode-yaml`                 | 2.1.2026121008 | yaml         | diagnostics (duplicate key)             |                                      |
-| `DavidAnson.vscode-markdownlint`     | 0.63.1         | markdown     | warnings (`MD001`)                      |                                      |
-| `ms-pyright.pyright`                 | 1.1.402        | python       | diagnostics (type error)                | completions, hover                   |
-| `tamasfe.even-better-toml`           | 0.21.2         | toml         | diagnostics (conflicting keys)          |                                      |
-| `mads-hartmann.bash-ide-vscode`      | 1.43.2         | shellscript  | completions (`echo`)                    |                                      |
-| `EditorConfig.EditorConfig`          | 0.18.2         | editorconfig | completions (`indent_style`)            |                                      |
-| `christian-kohler.path-intellisense` | 2.8.0          | any (`*`)    | completions (file names in a yaml file) |                                      |
-| `bierner.emojisense`                 | 0.10.0         | markdown     | completions (`:-1:`, inserts 👎)        | `::rocket` after `:rock`             |
+| Extension                            | Version        | Language     |
+| ------------------------------------ | -------------- | ------------ |
+| `vscode.json-language-features`      | 1.95.3         | json, jsonc  |
+| `vscode.php-language-features`       | 1.95.3         | php          |
+| `vscode.emmet`                       | 1.95.3         | html         |
+| `redhat.vscode-yaml`                 | 2.1.2026121008 | yaml         |
+| `DavidAnson.vscode-markdownlint`     | 0.63.1         | markdown     |
+| `ms-pyright.pyright`                 | 1.1.402        | python       |
+| `tamasfe.even-better-toml`           | 0.21.2         | toml         |
+| `mads-hartmann.bash-ide-vscode`      | 1.43.2         | shellscript  |
+| `EditorConfig.EditorConfig`          | 0.18.2         | editorconfig |
+| `christian-kohler.path-intellisense` | 2.8.0          | any (`*`)    |
+| `bierner.emojisense`                 | 0.10.0         | markdown     |
+
+The e2e tests check these capabilities. Each one asserts what the editor shows:
+completion items (and inserted text), diagnostics, or hover text.
+
+| Extension                   | Completions                                                        | Diagnostics                                                    | Hover                                     |
+| --------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------- | ----------------------------------------- |
+| HTML                        | elements, attributes, `aria-*`, attribute values, CSS in `<style>` | n/a                                                            | element description                       |
+| CSS                         | properties, values, named colors                                   | syntax error, unknown property (warning and message)           | property description, selector            |
+| CSS for SCSS and Less       | nested properties                                                  | syntax errors                                                  | property description                      |
+| TypeScript, TSX, JavaScript | members (string, array)                                            | type errors, cross-file import, undefined name, `// @ts-check` | inferred types, function signature, JSDoc |
+| JSON                        | `$schema` properties                                               | syntax error, comments, schema type (with message), jsonc      | `$schema` description                     |
+| PHP                         | functions, keywords                                                |                                                                | function documentation                    |
+| Emmet                       | `lorem`, `lorem3` (inserted)                                       |                                                                |                                           |
+| YAML                        | `$schema` properties                                               | duplicate key, syntax error, schema type (with message)        | `$schema` description                     |
+| markdownlint                |                                                                    | `MD001`, `MD009`, `MD012`, `MD034` (rule checked in the hover) |                                           |
+| Pyright                     | module members                                                     | type error, undefined name (with message), argument type       | function signature                        |
+| Even Better TOML            |                                                                    | conflicting keys, syntax error                                 |                                           |
+| Bash IDE                    | builtins, variables, functions                                     |                                                                | function declaration, builtin help        |
+| EditorConfig                | properties, values                                                 |                                                                |                                           |
+| Path Intellisense           | file names in yaml and json strings                                |                                                                |                                           |
+| Emojisense                  | emoji (inserted), markdown shortcodes (inserted)                   |                                                                |                                           |
 
 They cover different extension architectures: language clients with Node
 language servers (JSON, YAML, Pyright, Bash IDE, a Rust/WebAssembly server
@@ -79,16 +100,73 @@ Language servers can answer the first request before they have analyzed the
 document (Bash IDE), as in VS Code. The e2e tests therefore reopen the
 completion list until the expected item appears.
 
-Hover is covered by the Node-level integration tests, not yet by an e2e
-test. None of the extensions touched a `vscode` API that the shim lacks; the
-integration test checks that the list of missing APIs stays empty.
+The hover e2e tests move the cursor with the keyboard and open the hover
+with Ctrl+H (`Editor.showHover`), so they do not depend on mouse timing.
+Lvce Editor also shows diagnostics in the hover, which lets diagnostic tests
+check the message. Emmet asks for document symbols in TSX files
+(`vscode.executeDocumentSymbolProvider`), so the host implements that command
+with the registered symbol providers. None of the extensions touched any other
+`vscode` API that the shim lacks; the integration test checks that the list of
+missing APIs stays empty.
+
+## Webviews
+
+VS Code extensions can show webview panels (`window.createWebviewPanel`) in
+Lvce Editor. A small local test extension,
+`test/fixtures/vscode-extensions/webview-sample`, uses a panel like VS Code's
+webview samples: a nonce-based Content Security Policy, a script, a style
+sheet and an image loaded through `asWebviewUri`, and messages in both
+directions. The e2e test `e2e/src/webview-panel.ts` runs its command from the
+command palette and checks the rendered page, the loaded resources and two
+message round trips. `test/Webviews.test.ts` checks the same in the Node host,
+plus `setState`, html updates, dispose and the resource access checks.
+
+Lvce Editor shows webviews that extensions declare in `extension.json`
+(`webViews`). It opens one when a file that matches its selector is opened,
+starts the webview's worker and connects it to the webview frame. VS Code
+creates panels at runtime instead, so the bridge declares one webview for files
+ending in `.vscode-webview`:
+
+```
+window.createWebviewPanel (Node host, src/host/Webviews.ts)
+  ├─ writes <tmp>/<panel>/<title>.vscode-webview  {"url": "http://<random>.localhost:<port>/"}
+  └─ window event "open" ─► bridge (waits for VscodeExtensionHost.waitForWindowEvents) ─► openUri
+Lvce Editor opens the file in its webview vscode-extension-host.webview
+  ├─ webview worker (src/bridge/webviewWorkerMain.ts) reads the file, sends the url to the frame
+  └─ outer frame (src/webview/webviewHost.ts), like VS Code's webview host frame
+       ├─ inner frame: the panel's html, served by the Node host
+       │    with an injected acquireVsCodeApi() (postMessage, getState, setState)
+       ├─ inner frame ◄─► outer frame: MessagePort
+       └─ outer frame ◄─► Node host: server-sent events and POST requests
+```
+
+Like in VS Code, each panel's HTML runs in its own origin, inside a frame that
+Lvce Editor isolates: a random subdomain of localhost
+(`webview.cspSource` is `http://<random>.localhost:<port>`), which Chromium
+resolves to the loopback address. Panels of different extensions therefore
+cannot access each other's frames. The server listens on 127.0.0.1 only and
+answers only the exact host of an open panel. It serves `asWebviewUri`
+resources only from the panel's `localResourceRoots` (by default the
+extension's directory and the workspace folder). The injected script reuses
+the nonce of the page's own Content Security Policy, so it runs before the
+extension's scripts.
+`enableScripts` and `enableForms` set the inner frame's sandbox. Changing
+`webview.html` reloads the inner frame, and messages posted before the page is
+ready are delivered when it connects. `panel.reveal()` focuses the tab and
+`panel.dispose()` closes it.
+
+Lvce Editor does not show the commands of VS Code extensions. The bridge
+therefore contributes **VS Code Extension Host: Run Command**, which lists the
+commands from the extensions' `contributes.commands` and runs the selected one
+(activating its extension with `onCommand:<id>` first).
 
 ## How it works
 
 ```
 Lvce Editor (renderer / extension host worker)
   └─ builtin.vscode-extension-host           src/bridge/bridgeMain.ts
-       registers Lvce completion, diagnostic and hover providers
+       registers Lvce completion, diagnostic and hover providers,
+       the "Run Command" command and opens webview panels (see Webviews)
        └─ createNodeRpc({ id: 'vscode-extension-host' })   (rpc type "node-process")
             └─ Node process (Electron utility process)    src/node/vscodeExtensionHostMain.ts
                  └─ ExtensionHost + `vscode` module shim  src/host/*
@@ -127,7 +205,10 @@ Lvce Editor (renderer / extension host worker)
   `getDiagnostics`, `match` (document selectors with language, scheme and
   glob pattern), `createLanguageStatusItem` and `setLanguageConfiguration`.
 - `window`: log output channels, messages (logged), tab groups and visible
-  editors derived from open documents, status bar items and progress.
+  editors derived from open documents, status bar items, progress and webview
+  panels (`createWebviewPanel`, see Webviews).
+  `registerWebviewPanelSerializer` and `registerWebviewViewProvider` are
+  accepted, but panels are not restored and webview views are not shown.
 - `commands`, `env`, `extensions`, `l10n`, plus stub `chat`,
   `authentication`, `tasks` and `debug` namespaces.
 
@@ -150,10 +231,12 @@ Each patch must match the expected number of times, otherwise the build fails:
    directories and does not touch a real Lvce Editor profile.
 2. `productName` → `Lvce Editor (VS Code Extension Host Experiment)`.
 3. `resources/app/config.json`: the packaged app serves only static files
-   listed there. The bridge's `extension.json`, `package.json` and
-   `dist/bridgeMain.js` are added with the same headers as the builtin git
-   extension. Without this patch the extension worker fails with
-   `Worker Launch Error`.
+   listed there. The bridge's `extension.json`, `package.json`,
+   `dist/bridgeMain.js` and `dist/webviewWorkerMain.js` are added with the
+   same headers as the builtin git extension. Without this patch the extension
+   worker fails with `Worker Launch Error`. The webview frame's files
+   (`dist/webviewHost.js`, `media/webviewHost.css`) are served by Lvce
+   Editor's webview protocol and need no registration.
 
 The bridge, with its VS Code extensions, is copied into
 `resources/app/static/<commit>/extensions/builtin.vscode-extension-host`.
@@ -199,6 +282,11 @@ https://lvce-editor.github.io/vscode-extension-host-experiment/.
   that start with punctuation are therefore hidden as soon as a word is typed,
   for example Emojisense's `::rocket` after `:rock` or Emmet's `ul>li`. The
   Lvce completion item format has no `filterText`.
+- **Not working yet (found while writing e2e tests).** In `.tsx` files, JSX
+  attribute completions (`<div classN`) return no items, although member
+  completions, diagnostics and hover work. In HTML, `<script>` elements get no
+  JavaScript completions from the HTML extension. No e2e test covers them and the
+  cause is not investigated yet.
 - **Hints look like errors.** Lvce Editor renders diagnostics that are not
   warnings, including hints, as errors.
 - **Plain-text snippets.** Lvce completions insert plain text, so snippet tab
@@ -208,13 +296,25 @@ https://lvce-editor.github.io/vscode-extension-host-experiment/.
   references, rename, formatting, code actions, signature help, semantic
   tokens, document symbols and so on) are registered in the shim but not yet
   bridged to Lvce providers. Each needs a small converter and a manifest entry.
-- **Webviews, custom editors, notebooks, debug adapters, SCM, tasks, terminals,
-  tree views and authentication** are stubbed only. Extensions that depend on
-  them (for example GitLens or Jupyter) would need real implementations
-  backed by Lvce Editor's equivalents.
-- **No UI for extension contributions** (commands in the palette, menus,
-  keybindings, settings UI, themes, grammars, snippets). Lvce Editor's own
-  manifest format would need a translation layer for `contributes`.
+- **Webviews: panels only.** Webview views in the side bar
+  (`registerWebviewViewProvider`, `contributes.views` of type `webview`) and
+  custom editors (`registerCustomEditorProvider`) are not shown: Lvce Editor's
+  side bar views are virtual DOM views, and its webview editors are declared
+  statically. Custom editors could map to generated `webViews` entries with
+  the editor's file selector. Panels are not restored after a restart
+  (`registerWebviewPanelSerializer`, `onWebviewPanel`). The tab title comes
+  from the file name when the panel opens; later `panel.title` changes are
+  not shown. Closing the tab in Lvce Editor does not dispose the panel,
+  because the bridge is not notified. VS Code's theme CSS variables
+  (`--vscode-*`) are not provided.
+- **Notebooks, debug adapters, SCM, tasks, terminals, tree views and
+  authentication** are stubbed only. Extensions that depend on them
+  (for example GitLens or Jupyter) would need real implementations backed by
+  Lvce Editor's equivalents.
+- **Little UI for extension contributions.** Commands can be run with **VS
+  Code Extension Host: Run Command**, but menus, keybindings, the settings UI,
+  themes, grammars and snippets are not translated. Lvce Editor's own manifest
+  format would need a translation layer for `contributes`.
 - **Marketplace.** The extensions are downloaded from Open VSX at build time.
   The Microsoft Marketplace terms only allow its use from Microsoft products.
 - **Process model.** All VS Code extensions share one Node process, like VS

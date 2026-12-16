@@ -42,3 +42,33 @@ export const expectCompletion = async (page: Page, label: string, timeout = 60_0
 export const getEditorText = (page: Page) => {
   return page.locator('.EditorRows').first()
 }
+
+// Moves the cursor to a zero-based row and column with the keyboard.
+export const setCursor = async (page: Page, rowIndex: number, columnIndex: number): Promise<void> => {
+  const rows = page.locator('.EditorRows').first()
+  await rows.click()
+  await page.keyboard.press('Control+Home')
+  for (let i = 0; i < rowIndex; i++) {
+    await page.keyboard.press('ArrowDown')
+  }
+  await page.keyboard.press('Home')
+  for (let i = 0; i < columnIndex; i++) {
+    await page.keyboard.press('ArrowRight')
+  }
+}
+
+export const getHover = (page: Page) => {
+  return page.locator('.EditorHover')
+}
+
+// Shows the hover at the cursor (Ctrl+H) until it contains the expected text.
+// Like completions, language servers can answer before they have analyzed the
+// document, so the request is repeated.
+export const expectHover = async (page: Page, text: string | RegExp, timeout = 60_000): Promise<void> => {
+  const hover = getHover(page)
+  await expect(async () => {
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Control+h')
+    await expect(hover).toContainText(text, { timeout: 5000 })
+  }).toPass({ timeout })
+}
