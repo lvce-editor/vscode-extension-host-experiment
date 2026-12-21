@@ -72,3 +72,50 @@ export const expectHover = async (page: Page, text: string | RegExp, timeout = 6
     await expect(hover).toContainText(text, { timeout: 5000 })
   }).toPass({ timeout })
 }
+
+// Lvce Editor's quick pick filters fuzzily and renders asynchronously. Waits
+// until the item is listed and the list has stopped changing, then clicks it,
+// so that a late update cannot move another item under the pointer.
+const selectQuickPickItem = async (page: Page, label: string): Promise<void> => {
+  const items = page.locator('.QuickPickItem')
+  const item = items.filter({ hasText: label })
+  await expect(item).toHaveCount(1, { timeout: 30_000 })
+  await expect
+    .poll(
+      async () => {
+        const before = await items.allTextContents()
+        await page.waitForTimeout(300)
+        const after = await items.allTextContents()
+        return JSON.stringify(before) === JSON.stringify(after) && after.some((text) => text.includes(label))
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true)
+  await item.click()
+}
+
+// Runs a bridge command from Lvce Editor's command palette, then selects an
+// item of the quick pick that the command shows.
+export const runBridgeCommand = async (
+  page: Page,
+  command: string,
+  placeholder: string,
+  query: string,
+  itemLabel: string,
+): Promise<void> => {
+  const input = page.locator('#QuickPick input[name="QuickPickInput"]')
+  await expect(async () => {
+    await page.keyboard.press('Control+Shift+P')
+    await expect(input).toBeVisible({ timeout: 5000 })
+  }).toPass({ timeout: 30_000 })
+  await input.pressSequentially(command)
+  await selectQuickPickItem(page, command)
+  await expect(input).toHaveAttribute('placeholder', placeholder, { timeout: 30_000 })
+  await input.pressSequentially(query)
+  await selectQuickPickItem(page, itemLabel)
+}
+
+// The html of a VS Code webview is in an inner frame of Lvce Editor's webview frame.
+export const getWebview = (page: Page) => {
+  return page.frameLocator('iframe').first().frameLocator('iframe.VscodeWebview')
+}

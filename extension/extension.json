@@ -68,6 +68,7 @@
     "onLanguage:editorconfig",
     "onCompletion:editorconfig",
     "onCommand:vscodeExtensionHost.runCommand",
+    "onCommand:vscodeExtensionHost.openView",
     "onWebView:vscode-extension-host.webview"
   ],
   "languages": [
@@ -80,6 +81,10 @@
     {
       "id": "vscodeExtensionHost.runCommand",
       "label": "VS Code Extension Host: Run Command"
+    },
+    {
+      "id": "vscodeExtensionHost.openView",
+      "label": "VS Code Extension Host: Open View"
     }
   ],
   "rpc": [

@@ -89,6 +89,26 @@ export const runVscodeCommand = async (): Promise<void> => {
   }
 }
 
+interface ContributedView {
+  readonly id: string
+  readonly name: string
+  readonly extensionId: string
+}
+
+// Lvce Editor has no activity bar entries for VS Code extensions. This command
+// lists their webview views (for example Claude Code and Codex) and opens the
+// selected one as an editor tab.
+export const openVscodeView = async (): Promise<void> => {
+  const views: readonly ContributedView[] = await invoke('VscodeExtensionHost.getViews')
+  const selected = await showQuickPick({
+    items: views.map((view) => ({ description: view.extensionId, label: view.name, value: view.id })),
+    placeholder: 'Open a view of a VS Code extension',
+  })
+  if (typeof selected === 'string') {
+    await invoke('VscodeExtensionHost.showView', selected)
+  }
+}
+
 const invoke = async (method: string, ...params: readonly unknown[]): Promise<any> => {
   if (!rpcPromise) {
     rpcPromise = createRpc()
@@ -109,6 +129,7 @@ export const activate = async (): Promise<void> => {
   isActivated = true
   await activateExtensionApi()
   registerCommand({ execute: runVscodeCommand, id: 'vscodeExtensionHost.runCommand' })
+  registerCommand({ execute: openVscodeView, id: 'vscodeExtensionHost.openView' })
   for (const languageId of completionLanguages) {
     registerCompletionProvider({
       id: `vscode-extension-host.provideCompletions.${languageId}`,

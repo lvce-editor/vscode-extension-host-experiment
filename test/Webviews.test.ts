@@ -251,3 +251,87 @@ test('each panel has its own origin', async () => {
   }
   assert.equal(host.webviews.panels.length, 0)
 })
+
+test('a webview view opens as a tab, is resolved by its provider and exchanges messages', async () => {
+  const viewId = 'webviewViewSample.chat'
+  assert.deepEqual(
+    host.getContributedViews().map(({ containerId, id, name, type }) => ({ containerId, id, name, type })),
+    [{ containerId: 'webviewViewSample', id: viewId, name: 'Sample Chat', type: 'webview' }],
+  )
+  // No activation events: `onView:<id>` is implied by `contributes.views`.
+  assert.equal(host.isActive('lvce-experiment.webview-view-sample'), false)
+  // Events of the panels of earlier tests.
+  await host.webviews.waitForWindowEvents(1)
+  const windowEvents = host.webviews.waitForWindowEvents()
+  // Codex opens its view with the container command, then `<viewId>.focus`.
+  await host.vscode.commands.executeCommand('workbench.view.extension.webviewViewSample')
+  assert.equal(host.isActive('lvce-experiment.webview-view-sample'), true)
+  const [openEvent] = await windowEvents
+  assert.equal(openEvent.type, 'open')
+  assert.ok(openEvent.uri.endsWith(`Sample Chat${webviewFileExtension}`), openEvent.uri)
+  const { title, url } = JSON.parse(await readFile(openEvent.uri, 'utf8'))
+  assert.equal(title, 'Sample Chat')
+
+  const view = host.webviewViews.get(viewId)
+  assert.ok(view)
+  assert.equal(view.kind, 'view')
+  assert.equal(view.panelOptions.retainContextWhenHidden, true)
+  const api = view.panel
+  assert.equal(api.viewType, viewId)
+  assert.equal(api.title, 'Sample Chat')
+  assert.equal(api.webview.cspSource, new URL(url).origin)
+
+  // The provider set the options and html.
+  const info = await (await request(`${url}info`)).json()
+  assert.equal(info.enableScripts, true)
+  const html = await getText(`${url}index.html`)
+  assert.ok(html.includes('<h1 class="Heading">Sample Chat</h1>'))
+  const scriptUrl = /<script nonce="[^"]+" src="([^"]+)"/.exec(html)![1]
+  assert.match(await getText(scriptUrl), /acquireVsCodeApi\(\)/)
+
+  const visibility: boolean[] = []
+  api.onDidChangeVisibility(() => visibility.push(api.visible))
+  const events = await connectEvents(`${url}events`)
+  try {
+    await post(`${url}message`, { data: { type: 'ready' }, type: 'message' })
+    assert.deepEqual(await events.next(), {
+      data: { extensionId: 'lvce-experiment.webview-view-sample', type: 'init' },
+      type: 'message',
+    })
+    await post(`${url}message`, { data: { text: 'hello', type: 'send' }, type: 'message' })
+    assert.deepEqual(await events.next(), { data: { text: 'Echo: hello', type: 'reply' }, type: 'message' })
+    // Messages that queued up in the webview frame arrive in one request, in order.
+    await post(`${url}message`, [
+      { data: { text: 'first', type: 'send' }, type: 'message' },
+      { data: { text: 'second', type: 'send' }, type: 'message' },
+    ])
+    assert.deepEqual(await events.next(), { data: { text: 'Echo: first', type: 'reply' }, type: 'message' })
+    assert.deepEqual(await events.next(), { data: { text: 'Echo: second', type: 'reply' }, type: 'message' })
+  } finally {
+    events.close()
+  }
+  // Closing the frame's event stream hides the view.
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.deepEqual(visibility, [false])
+
+  // Focusing the view again reveals the same tab instead of resolving a new view.
+  const revealEvents = host.webviews.waitForWindowEvents()
+  await host.vscode.commands.executeCommand(`${viewId}.focus`)
+  assert.deepEqual(await revealEvents, [{ type: 'open', uri: openEvent.uri }])
+  const activated = await host.activate('lvce-experiment.webview-view-sample')
+  assert.equal((activated?.exports as any).provider.resolveCount, 1)
+  assert.equal(host.missingApi.size, 0, [...host.missingApi].join(', '))
+
+  let disposed = false
+  api.onDidDispose(() => {
+    disposed = true
+  })
+  host.webviews.disposePanel(view)
+  assert.equal(disposed, true)
+  assert.equal(host.webviewViews.has(viewId), false)
+})
+
+test('showing a view without a provider fails after the timeout', async () => {
+  assert.equal(await host.showWebviewView('unknown.view', { timeout: 10 }), false)
+  assert.equal(host.webviews.panels.length, 0)
+})

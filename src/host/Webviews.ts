@@ -31,6 +31,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { extname, join, sep } from 'node:path'
 import * as Types from './VscodeTypes.ts'
+import { parseMessage, stringifyMessage } from './WebviewMessages.ts'
 
 const { EventEmitter, Uri } = Types
 
@@ -46,6 +47,8 @@ export interface WebviewsOptions {
 }
 
 interface CreatePanelOptions {
+  // Webview views (`registerWebviewViewProvider`) use the same frames and server as panels.
+  readonly kind?: 'panel' | 'view'
   readonly extensionPath: string
   readonly viewType: string
   readonly title: string
@@ -116,11 +119,114 @@ export const injectApiScript = (html: string, scriptUrl: string): string => {
   return script + html
 }
 
+// VS Code styles webviews with its theme: `--vscode-*` CSS variables on the
+// html element and a `vscode-dark` class on the body. Lvce Editor's theme is
+// not available to the Node process, so webviews get VS Code's default dark
+// theme (Dark Modern), matching `window.activeColorTheme.kind` (Dark).
+export const themeVariables: Record<string, string> = {
+  'font-family': 'system-ui, "Ubuntu", "Droid Sans", sans-serif',
+  'font-size': '13px',
+  'font-weight': 'normal',
+  'editor-font-family': '"Droid Sans Mono", "monospace", monospace',
+  'editor-font-size': '14px',
+  'editor-font-weight': 'normal',
+  foreground: '#cccccc',
+  descriptionForeground: '#9d9d9d',
+  disabledForeground: '#cccccc80',
+  errorForeground: '#f85149',
+  focusBorder: '#0078d4',
+  'icon-foreground': '#cccccc',
+  'widget-border': '#313131',
+  'widget-shadow': '#00000066',
+  'editor-background': '#1f1f1f',
+  'editor-foreground': '#cccccc',
+  'editorWidget-background': '#202020',
+  'editorWidget-foreground': '#cccccc',
+  'editorWidget-border': '#454545',
+  'sideBar-background': '#181818',
+  'sideBar-foreground': '#cccccc',
+  'sideBar-border': '#2b2b2b',
+  'sideBarTitle-foreground': '#cccccc',
+  'panel-background': '#181818',
+  'panel-border': '#2b2b2b',
+  'input-background': '#313131',
+  'input-foreground': '#cccccc',
+  'input-border': '#3c3c3c',
+  'input-placeholderForeground': '#989898',
+  'inputOption-activeBorder': '#2488db',
+  'dropdown-background': '#313131',
+  'dropdown-foreground': '#cccccc',
+  'dropdown-border': '#3c3c3c',
+  'checkbox-background': '#313131',
+  'checkbox-border': '#3c3c3c',
+  'button-background': '#0078d4',
+  'button-foreground': '#ffffff',
+  'button-hoverBackground': '#026ec1',
+  'button-border': '#ffffff12',
+  'button-secondaryBackground': '#313131',
+  'button-secondaryForeground': '#cccccc',
+  'button-secondaryHoverBackground': '#3c3c3c',
+  'badge-background': '#616161',
+  'badge-foreground': '#f8f8f8',
+  'list-hoverBackground': '#2a2d2e',
+  'list-activeSelectionBackground': '#04395e',
+  'list-activeSelectionForeground': '#ffffff',
+  'list-inactiveSelectionBackground': '#37373d',
+  'toolbar-hoverBackground': '#5a5d5e50',
+  'textLink-foreground': '#4daafc',
+  'textLink-activeForeground': '#4daafc',
+  'textPreformat-foreground': '#d0d0d0',
+  'textPreformat-background': '#3c3c3c',
+  'textCodeBlock-background': '#2b2b2b',
+  'textBlockQuote-background': '#2b2b2b',
+  'textBlockQuote-border': '#616161',
+  'scrollbarSlider-background': '#79797966',
+  'scrollbarSlider-hoverBackground': '#646464b3',
+  'scrollbarSlider-activeBackground': '#bfbfbf66',
+  'progressBar-background': '#0078d4',
+  'menu-background': '#1f1f1f',
+  'menu-foreground': '#cccccc',
+  'menu-selectionBackground': '#0078d4',
+  'menu-border': '#454545',
+  'notifications-background': '#1f1f1f',
+  'notifications-foreground': '#cccccc',
+  'editorError-foreground': '#f14c4c',
+  'editorWarning-foreground': '#cca700',
+  'editorInfo-foreground': '#3794ff',
+  'diffEditor-insertedTextBackground': '#9ccc2c33',
+  'diffEditor-removedTextBackground': '#ff000033',
+  'gitDecoration-addedResourceForeground': '#81b88b',
+  'gitDecoration-deletedResourceForeground': '#c74e39',
+  'gitDecoration-modifiedResourceForeground': '#e2c08d',
+}
+
+const getThemeScript = (): string => {
+  const style = Object.entries(themeVariables)
+    .map(([name, value]) => `--vscode-${name}: ${value};`)
+    .join(' ')
+  return `const applyTheme = () => {
+    document.documentElement.style.cssText += ${JSON.stringify(style)}
+    const applyBody = () => {
+      document.body.classList.add('vscode-dark')
+      document.body.dataset.vscodeThemeKind = 'vscode-dark'
+      document.body.dataset.vscodeThemeName = 'Dark Modern'
+      document.body.dataset.vscodeThemeId = 'Default Dark Modern'
+    }
+    if (document.body) {
+      applyBody()
+    } else {
+      document.addEventListener('DOMContentLoaded', applyBody, { once: true })
+    }
+  }
+  applyTheme()`
+}
+
 // Runs in the inner frame before the extension's scripts. Messages travel over
 // a MessagePort that the outer frame transfers after the frame has loaded, so
 // the port message is hidden from the extension's own message listeners.
 export const getApiScript = (state: unknown): string => {
   return `(() => {
+  ${getThemeScript()}
   let state = ${JSON.stringify(state ?? null).replaceAll('<', '\\u003c')}
   let port
   const pending = []
@@ -203,6 +309,7 @@ const corsHeaders = {
 
 export class WebviewPanelState {
   readonly id: number
+  readonly kind: 'panel' | 'view'
   // Random subdomain of localhost, the panel's origin.
   readonly token = randomBytes(16).toString('hex')
   readonly viewType: string
@@ -224,10 +331,12 @@ export class WebviewPanelState {
   readonly onDidReceiveMessage = new EventEmitter<any>()
   readonly onDidDispose = new EventEmitter<void>()
   readonly onDidChangeViewState = new EventEmitter<any>()
+  readonly onDidChangeVisibility = new EventEmitter<void>()
   panel: any
 
   constructor(id: number, options: CreatePanelOptions, filePath: string) {
     this.id = id
+    this.kind = options.kind || 'panel'
     this.viewType = options.viewType
     this.extensionPath = options.extensionPath
     this.title = options.title
@@ -356,7 +465,7 @@ export class Webviews {
   }
 
   #send(panel: WebviewPanelState, event: unknown): void {
-    const data = `data: ${JSON.stringify(event)}\n\n`
+    const data = `data: ${stringifyMessage(event)}\n\n`
     for (const client of panel.clients) {
       client.response.write(data)
     }
@@ -421,6 +530,7 @@ export class Webviews {
     panel.onDidDispose.dispose()
     panel.onDidReceiveMessage.dispose()
     panel.onDidChangeViewState.dispose()
+    panel.onDidChangeVisibility.dispose()
     void rm(join(this.#directory, String(panel.id)), { force: true, recursive: true })
   }
 
@@ -430,7 +540,11 @@ export class Webviews {
     }
     panel.visible = visible
     panel.active = visible
-    panel.onDidChangeViewState.fire({ webviewPanel: panel.panel })
+    if (panel.kind === 'view') {
+      panel.onDidChangeVisibility.fire()
+    } else {
+      panel.onDidChangeViewState.fire({ webviewPanel: panel.panel })
+    }
   }
 
   #getLocalResourceRoots(panel: WebviewPanelState): string[] {
@@ -492,7 +606,7 @@ export class Webviews {
     panel.clients.add(client)
     this.#setVisible(panel, true)
     for (const message of panel.pendingMessages.splice(0)) {
-      response.write(`data: ${JSON.stringify({ data: message, type: 'message' })}\n\n`)
+      response.write(`data: ${stringifyMessage({ data: message, type: 'message' })}\n\n`)
     }
     request.on('close', () => {
       panel.clients.delete(client)
@@ -546,12 +660,15 @@ export class Webviews {
       return
     }
     if (request.method === 'POST' && route === 'message') {
-      const body = JSON.parse(await readBody(request))
+      const body = parseMessage(await readBody(request))
       response.writeHead(204, corsHeaders).end()
-      if (body.type === 'message') {
-        panel.onDidReceiveMessage.fire(body.data)
-      } else if (body.type === 'setState') {
-        panel.state = body.state
+      // The webview frame sends the messages that queued up while its previous request was pending.
+      for (const item of Array.isArray(body) ? body : [body]) {
+        if (item?.type === 'message') {
+          panel.onDidReceiveMessage.fire(item.data)
+        } else if (item?.type === 'setState') {
+          panel.state = item.state
+        }
       }
       return
     }
@@ -581,9 +698,9 @@ export class Webviews {
   }
 }
 
-// The `vscode.WebviewPanel` object for a panel.
-export const createWebviewPanelApi = (webviews: Webviews, panel: WebviewPanelState): any => {
-  const webview = {
+// The `vscode.Webview` object of a panel or view.
+const createWebviewApi = (webviews: Webviews, panel: WebviewPanelState): any => {
+  return {
     asWebviewUri: (uri: Types.Uri) => webviews.asWebviewUri(panel, uri),
     get cspSource() {
       return webviews.getOrigin(panel)
@@ -604,6 +721,11 @@ export const createWebviewPanelApi = (webviews: Webviews, panel: WebviewPanelSta
     },
     postMessage: (message: unknown) => Promise.resolve(webviews.postMessage(panel, message)),
   }
+}
+
+// The `vscode.WebviewPanel` object for a panel.
+export const createWebviewPanelApi = (webviews: Webviews, panel: WebviewPanelState): any => {
+  const webview = createWebviewApi(webviews, panel)
   const api = {
     get active() {
       return panel.active
@@ -635,5 +757,34 @@ export const createWebviewPanelApi = (webviews: Webviews, panel: WebviewPanelSta
     webview,
   }
   panel.panel = api
+  return api
+}
+
+// The `vscode.WebviewView` object that `WebviewViewProvider.resolveWebviewView`
+// receives. Lvce Editor's side bar shows virtual DOM views only, so a webview
+// view opens as a tab in the editor area, like a panel.
+export const createWebviewViewApi = (webviews: Webviews, view: WebviewPanelState): any => {
+  const api = {
+    badge: undefined as unknown,
+    description: undefined as string | undefined,
+    onDidChangeVisibility: view.onDidChangeVisibility.event,
+    onDidDispose: view.onDidDispose.event,
+    show: () => webviews.reveal(view),
+    get title() {
+      return view.title
+    },
+    set title(value: string | undefined) {
+      // Lvce Editor derives the tab title from the file name when the view opens.
+      view.title = value ?? ''
+    },
+    get viewType() {
+      return view.viewType
+    },
+    get visible() {
+      return view.visible
+    },
+    webview: createWebviewApi(webviews, view),
+  }
+  view.panel = api
   return api
 }

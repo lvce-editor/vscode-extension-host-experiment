@@ -8,7 +8,8 @@ import { extractZip } from './Zip.ts'
 
 export const downloadVscodeExtensions = async (): Promise<void> => {
   for (const extension of vscodeExtensions) {
-    const vsixPath = join(paths.cache, `${extension.id}-${extension.version}.vsix`)
+    const platform = 'targetPlatform' in extension ? `@${extension.targetPlatform}` : ''
+    const vsixPath = join(paths.cache, `${extension.id}-${extension.version}${platform}.vsix`)
     await download(getOpenVsxUrl(extension), vsixPath, extension.sha256)
     const target = join(paths.vscodeExtensions, extension.id)
     await rm(target, { force: true, recursive: true })

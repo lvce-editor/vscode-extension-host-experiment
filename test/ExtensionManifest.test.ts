@@ -32,6 +32,7 @@ test('extension.json activates the bridge for every provider', () => {
     ...hoverLanguages.map((id) => `onHover:${id}`),
     ...[...completionLanguages, ...diagnosticLanguages, ...hoverLanguages].map((id) => `onLanguage:${id}`),
     'onCommand:vscodeExtensionHost.runCommand',
+    'onCommand:vscodeExtensionHost.openView',
     'onWebView:vscode-extension-host.webview',
   ]
   assert.deepEqual([...new Set(manifest.activation)].sort(), [...new Set(expected)].sort())
@@ -47,5 +48,6 @@ test('extension.json declares the webview for VS Code webview panels', () => {
   assert.equal(rpc?.url, 'dist/webviewWorkerMain.js')
   assert.deepEqual(manifest.commands, [
     { id: 'vscodeExtensionHost.runCommand', label: 'VS Code Extension Host: Run Command' },
+    { id: 'vscodeExtensionHost.openView', label: 'VS Code Extension Host: Open View' },
   ])
 })

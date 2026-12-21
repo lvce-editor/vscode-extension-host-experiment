@@ -1,6 +1,6 @@
 import { expect } from 'playwright/test'
 import type { E2eTest } from '../E2eTest.ts'
-import { focusEnd, openFile } from '../Editor.ts'
+import { focusEnd, getWebview, openFile, runBridgeCommand } from '../Editor.ts'
 
 // The webview sample (test/fixtures/vscode-extensions/webview-sample) opens a
 // VS Code webview panel from its command. The panel loads a script, a style
@@ -14,24 +14,17 @@ export const test: E2eTest = {
     await openFile(page, 'README.md')
     await focusEnd(page)
     // The bridge's command lists the commands of VS Code extensions.
-    const input = page.locator('#QuickPick input[name="QuickPickInput"]')
-    await expect(async () => {
-      await page.keyboard.press('Control+Shift+P')
-      await expect(input).toBeVisible({ timeout: 5000 })
-    }).toPass({ timeout: 30_000 })
-    await input.pressSequentially('VS Code Extension Host: Run Command')
-    const runCommand = page.locator('.QuickPickItem', { hasText: 'VS Code Extension Host: Run Command' })
-    await expect(runCommand).toHaveCount(1, { timeout: 30_000 })
-    await runCommand.click()
-    await expect(input).toHaveAttribute('placeholder', 'Run a command of a VS Code extension', { timeout: 30_000 })
-    await input.pressSequentially('Open Webview Sample')
-    const item = page.locator('.QuickPickItem', { hasText: 'Webview Sample: Open Webview Sample' })
-    await expect(item).toHaveCount(1, { timeout: 30_000 })
-    await item.click()
+    await runBridgeCommand(
+      page,
+      'VS Code Extension Host: Run Command',
+      'Run a command of a VS Code extension',
+      'Open Webview Sample',
+      'Webview Sample: Open Webview Sample',
+    )
 
     await expect(page.locator('.MainTab', { hasText: 'Webview Sample' })).toBeVisible({ timeout: 30_000 })
     // Like in VS Code, the extension's HTML is in an inner frame of the webview frame.
-    const webview = page.frameLocator('iframe').first().frameLocator('iframe.VscodeWebview')
+    const webview = getWebview(page)
     // The inner frame fills the editor (media/webviewHost.css of the outer frame).
     await expect
       .poll(

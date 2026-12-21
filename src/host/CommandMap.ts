@@ -101,6 +101,15 @@ export const runCommand = async (id: string) => {
   }
 }
 
+// Webview views contributed by VS Code extensions, for the bridge's view picker.
+export const getViews = async () => {
+  return (await getHost()).getContributedViews().filter((view) => view.type === 'webview')
+}
+
+export const showView = async (viewId: string) => {
+  return (await getHost()).showWebviewView(viewId)
+}
+
 // Resolves when webview panels need to be opened or closed in Lvce Editor. The
 // bridge calls this in a loop, because the Node process cannot call the bridge.
 export const waitForWindowEvents = async () => {
@@ -118,6 +127,7 @@ export const getStatus = async () => {
     logs: host.logs.slice(-200),
     missingApi: [...host.missingApi],
     webviewPanels: host.webviews.panels.map((panel) => ({
+      kind: panel.kind,
       title: panel.title,
       viewType: panel.viewType,
       visible: panel.visible,
@@ -128,10 +138,12 @@ export const getStatus = async () => {
 export const commandMap = {
   'VscodeExtensionHost.getCommands': getCommands,
   'VscodeExtensionHost.getStatus': getStatus,
+  'VscodeExtensionHost.getViews': getViews,
   'VscodeExtensionHost.initialize': initialize,
   'VscodeExtensionHost.provideCompletions': provideCompletions,
   'VscodeExtensionHost.provideDiagnostics': provideDiagnostics,
   'VscodeExtensionHost.provideHover': provideHover,
   'VscodeExtensionHost.runCommand': runCommand,
+  'VscodeExtensionHost.showView': showView,
   'VscodeExtensionHost.waitForWindowEvents': waitForWindowEvents,
 }

@@ -87,10 +87,34 @@ export const vscodeExtensions = [
     version: '0.10.0',
     sha256: 'f698b36c9fb0e2c4ae9380f4016b007c6b1d4d61023db4451d70a3603a0c2377',
   },
+  // AI coding agents with webview UIs. Their publishers release them on Open VSX
+  // under their own (proprietary) licenses; they are downloaded at build time
+  // and never committed. Both bundle a native CLI, so they are platform specific.
+  {
+    id: 'Anthropic.claude-code',
+    version: '2.1.354',
+    targetPlatform: 'linux-x64',
+    sha256: 'ae8c9ce3e20c4c7876125aa8f3d750a5f4ccecaa541e220714c5522a3faa0d64',
+  },
+  {
+    id: 'openai.chatgpt',
+    version: '26.51215.61830',
+    targetPlatform: 'linux-x64',
+    sha256: '78068469ef6fb5b78a53064be3c2ee2165e6b6586be74db57bac145f98811a49',
+  },
 ] as const
 
-export const getOpenVsxUrl = ({ id, version }: { readonly id: string; readonly version: string }): string => {
+export interface PinnedExtension {
+  readonly id: string
+  readonly version: string
+  readonly targetPlatform?: string
+}
+
+export const getOpenVsxUrl = ({ id, version, targetPlatform }: PinnedExtension): string => {
   const [namespace, name] = id.split('.')
+  if (targetPlatform) {
+    return `https://open-vsx.org/api/${namespace}/${name}/${targetPlatform}/${version}/file/${id}-${version}@${targetPlatform}.vsix`
+  }
   return `https://open-vsx.org/api/${namespace}/${name}/${version}/file/${id}-${version}.vsix`
 }
 
