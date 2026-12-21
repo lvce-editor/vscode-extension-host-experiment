@@ -4,6 +4,8 @@
 // through POST requests. The inner frame talks to this frame over a
 // MessagePort, see getApiScript in src/host/Webviews.ts.
 
+import { parseMessage, stringifyMessage } from '../host/WebviewMessages.ts'
+
 interface InitializeOptions {
   readonly url: string
   readonly title: string
@@ -19,12 +21,38 @@ let frame: HTMLIFrameElement | undefined
 let port: MessagePort | undefined
 let pending: unknown[] = []
 
-const post = async (message: unknown): Promise<void> => {
-  await fetch(`${panelUrl}message`, {
-    body: JSON.stringify(message),
-    headers: { 'Content-Type': 'application/json' },
-    method: 'POST',
-  })
+let outgoing: unknown[] = []
+let isSending = false
+
+// Messages must arrive in order, as in VS Code: protocols like Codex's RPC
+// refer to earlier messages. Concurrent requests could overtake each other, so
+// one request is sent at a time, with the messages queued in the meantime.
+const sendQueued = async (): Promise<void> => {
+  isSending = true
+  try {
+    while (outgoing.length > 0) {
+      const batch = outgoing
+      outgoing = []
+      try {
+        await fetch(`${panelUrl}message`, {
+          body: stringifyMessage(batch),
+          headers: { 'Content-Type': 'application/json' },
+          method: 'POST',
+        })
+      } catch (error) {
+        console.error(`[vscode-webview] failed to send ${batch.length} messages: ${error}`)
+      }
+    }
+  } finally {
+    isSending = false
+  }
+}
+
+const post = (message: unknown): void => {
+  outgoing.push(message)
+  if (!isSending) {
+    void sendQueued()
+  }
 }
 
 const sendToFrame = (message: unknown): void => {
@@ -63,7 +91,7 @@ const load = async (): Promise<void> => {
     }
     const channel = new MessageChannel()
     channel.port1.onmessage = (event) => {
-      void post(event.data)
+      post(event.data)
     }
     iframe.contentWindow.postMessage({ type: 'lvce-vscode-webview-port' }, new URL(panelUrl).origin, [channel.port2])
     port = channel.port1
@@ -82,7 +110,7 @@ const initialize = async ({ title, url }: InitializeOptions): Promise<void> => {
   document.title = title
   const events = new EventSource(`${panelUrl}events`)
   events.onmessage = (event) => {
-    const message = JSON.parse(event.data)
+    const message = parseMessage(event.data)
     if (message.type === 'message') {
       sendToFrame(message.data)
     } else if (message.type === 'html') {

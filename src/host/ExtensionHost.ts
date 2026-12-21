@@ -10,7 +10,7 @@ import { join, relative, sep } from 'node:path'
 import { matchesGlob } from './Glob.ts'
 import { TextDocument } from './TextDocument.ts'
 import * as Types from './VscodeTypes.ts'
-import { createWebviewPanelApi, Webviews } from './Webviews.ts'
+import { createWebviewPanelApi, createWebviewViewApi, type WebviewPanelState, Webviews } from './Webviews.ts'
 
 const { CancellationTokenSource, Disposable, EventEmitter, Uri } = Types
 type Uri = Types.Uri
@@ -32,6 +32,21 @@ export interface ProviderRegistration<T> {
   readonly selector: any
   readonly provider: T
   readonly extra: readonly any[]
+  readonly extensionId: string
+}
+
+interface WebviewViewProviderRegistration {
+  readonly provider: any
+  readonly options: any
+  readonly extensionPath: string | undefined
+}
+
+// A view in `contributes.views`, for example the Claude Code or Codex chat.
+export interface ContributedView {
+  readonly id: string
+  readonly name: string
+  readonly containerId: string
+  readonly type: string
   readonly extensionId: string
 }
 
@@ -112,8 +127,9 @@ const withTimeout = async <T>(promise: Promise<T>, timeout: number): Promise<T> 
   }
 }
 
-// Like VS Code, contributed languages and commands imply `onLanguage:<id>` and
-// `onCommand:<id>` activation events, so extensions may omit them.
+// Like VS Code, contributed languages, commands and views imply
+// `onLanguage:<id>`, `onCommand:<id>` and `onView:<id>` activation events, so
+// extensions may omit them.
 export const getActivationEvents = ({ packageJSON }: Pick<ExtensionDescription, 'packageJSON'>): string[] => {
   const events = new Set<string>(packageJSON.activationEvents || [])
   for (const language of packageJSON.contributes?.languages || []) {
@@ -124,6 +140,13 @@ export const getActivationEvents = ({ packageJSON }: Pick<ExtensionDescription, 
   for (const command of packageJSON.contributes?.commands || []) {
     if (command?.command) {
       events.add(`onCommand:${command.command}`)
+    }
+  }
+  for (const views of Object.values<any>(packageJSON.contributes?.views || {})) {
+    for (const view of Array.isArray(views) ? views : []) {
+      if (view?.id) {
+        events.add(`onView:${view.id}`)
+      }
     }
   }
   return [...events]
@@ -324,8 +347,12 @@ export class ExtensionHost {
   // Processes started by extensions, such as language servers.
   readonly childProcesses = new Set<ChildProcess>()
   readonly webviews: Webviews
-  // Registered with `window.registerWebviewViewProvider`, not yet shown by Lvce Editor.
-  readonly webviewViewProviders = new Map<string, unknown>()
+  // Registered with `window.registerWebviewViewProvider`.
+  readonly webviewViewProviders = new Map<string, WebviewViewProviderRegistration>()
+  // Resolved webview views, by view id. Each one is shown as an editor tab.
+  readonly webviewViews = new Map<string, WebviewPanelState>()
+  readonly #showingViews = new Map<string, Promise<boolean>>()
+  readonly #onDidRegisterWebviewViewProvider = new EventEmitter<string>()
   readonly #activated = new Map<string, Promise<ActivatedExtension | undefined>>()
   readonly #options: ExtensionHostOptions
   readonly #configurationDefaults: Record<string, unknown>
@@ -501,8 +528,106 @@ export class ExtensionHost {
     return commands
   }
 
+  // Views of all extensions, from `contributes.views`.
+  getContributedViews(): ContributedView[] {
+    const views: ContributedView[] = []
+    for (const { id: extensionId, packageJSON } of this.descriptions) {
+      for (const [containerId, items] of Object.entries<any>(packageJSON.contributes?.views || {})) {
+        for (const view of Array.isArray(items) ? items : []) {
+          if (view?.id) {
+            const name = typeof view.name === 'string' ? view.name : view.id
+            views.push({ containerId, extensionId, id: view.id, name, type: view.type || 'tree' })
+          }
+        }
+      }
+    }
+    return views
+  }
+
+  // Waits until an extension registers a provider for the view, at most `timeout` ms.
+  async #waitForWebviewViewProvider(viewId: string, timeout: number): Promise<boolean> {
+    if (this.webviewViewProviders.has(viewId)) {
+      return true
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        listener.dispose()
+        resolve(false)
+      }, timeout)
+      timer.unref()
+      const listener = this.#onDidRegisterWebviewViewProvider.event((id) => {
+        if (id === viewId) {
+          clearTimeout(timer)
+          listener.dispose()
+          resolve(true)
+        }
+      })
+    })
+  }
+
+  // Shows a webview view like VS Code's `<viewId>.focus` command: activates
+  // the extension with `onView:<viewId>`, creates the view and lets the
+  // provider resolve it. Returns false if no provider is registered.
+  showWebviewView(viewId: string, { timeout = 10_000 } = {}): Promise<boolean> {
+    const existing = this.webviewViews.get(viewId)
+    if (existing && !existing.isDisposed) {
+      this.webviews.reveal(existing)
+      return Promise.resolve(true)
+    }
+    let showing = this.#showingViews.get(viewId)
+    if (!showing) {
+      showing = this.#showWebviewView(viewId, timeout).finally(() => {
+        this.#showingViews.delete(viewId)
+      })
+      this.#showingViews.set(viewId, showing)
+    }
+    return showing
+  }
+
+  async #showWebviewView(viewId: string, timeout: number): Promise<boolean> {
+    await this.activateByEvent(`onView:${viewId}`)
+    if (!(await this.#waitForWebviewViewProvider(viewId, timeout))) {
+      this.log(`[webviews] no provider is registered for view ${viewId}`)
+      return false
+    }
+    const registration = this.webviewViewProviders.get(viewId)!
+    const contributed = this.getContributedViews().find((view) => view.id === viewId)
+    await this.webviews.listen()
+    const view = this.webviews.createPanel({
+      extensionPath: registration.extensionPath || this.#options.extensionsPath,
+      kind: 'view',
+      options: { retainContextWhenHidden: Boolean(registration.options?.webviewOptions?.retainContextWhenHidden) },
+      title: contributed?.name || viewId,
+      viewType: viewId,
+    })
+    // Like VS Code, scripts stay disabled until the provider sets `webview.options`.
+    view.options = {}
+    this.webviewViews.set(viewId, view)
+    view.onDidDispose.event(() => {
+      if (this.webviewViews.get(viewId) === view) {
+        this.webviewViews.delete(viewId)
+      }
+    })
+    const api = createWebviewViewApi(this.webviews, view)
+    const source = new CancellationTokenSource()
+    this.log(`[webviews] resolving view ${viewId}`)
+    await registration.provider.resolveWebviewView(api, { state: undefined }, source.token)
+    return true
+  }
+
+  // Like `workbench.view.extension.<containerId>`: shows the container's webview views.
+  async showViewContainer(containerId: string): Promise<boolean> {
+    const views = this.getContributedViews().filter(
+      (view) => view.containerId === containerId && view.type === 'webview',
+    )
+    // Views whose `when` clause hides them never get a provider, so they are not waited for long.
+    const results = await Promise.all(views.map((view) => this.showWebviewView(view.id, { timeout: 2000 })))
+    return results.some(Boolean)
+  }
+
   // Runs a command like VS Code does from the command palette: activates its extension first.
   async runCommand(id: string, ...args: any[]): Promise<any> {
+    this.log(`[vscode-extension-host] running command ${id}`)
     await this.activateByEvent(`onCommand:${id}`)
     return this.executeCommand(id, ...args)
   }
@@ -870,9 +995,28 @@ export class ExtensionHost {
     if (command) {
       return command(...args)
     }
+    // Commands that VS Code generates for contributed views and view containers.
+    const containerPrefix = 'workbench.view.extension.'
+    if (id.startsWith(containerPrefix)) {
+      const containerId = id.slice(containerPrefix.length)
+      if (this.getContributedViews().some((view) => view.containerId === containerId)) {
+        await this.showViewContainer(containerId)
+        return undefined
+      }
+    }
+    if (id.endsWith('.focus') || id.endsWith('.open')) {
+      const viewId = id.slice(0, id.lastIndexOf('.'))
+      if (this.getContributedViews().some((view) => view.id === viewId && view.type === 'webview')) {
+        await this.showWebviewView(viewId)
+        return undefined
+      }
+    }
     switch (id) {
       case 'vscode.executeDocumentSymbolProvider':
         return this.#executeDocumentSymbolProvider(args[0])
+      // Codex asks a companion extension for microphone access; the host has none.
+      case '_codex.microphone.available':
+        return false
       case 'setContext':
       case 'vscode.open':
       case 'workbench.action.reloadWindow':
@@ -1106,18 +1250,34 @@ export class ExtensionHost {
         host.log(`[webviews] created panel ${viewType} (${description?.id || 'unknown extension'})`)
         return createWebviewPanelApi(host.webviews, panel)
       },
+      // There are no terminals (Claude Code and Codex watch them).
+      activeTerminal: undefined,
+      onDidChangeActiveTerminal: Types.noneEvent,
+      onDidCloseTerminal: Types.noneEvent,
+      onDidEndTerminalShellExecution: Types.noneEvent,
+      onDidOpenTerminal: Types.noneEvent,
+      onDidStartTerminalShellExecution: Types.noneEvent,
+      terminals: [],
       onDidChangeActiveColorTheme: Types.noneEvent,
       onDidChangeActiveTextEditor: host.#onDidChangeActiveTextEditor.event,
       onDidChangeTextEditorSelection: Types.noneEvent,
       onDidChangeTextEditorVisibleRanges: Types.noneEvent,
       onDidChangeVisibleTextEditors: host.#onDidChangeVisibleTextEditors.event,
       onDidChangeWindowState: Types.noneEvent,
+      // Custom editors (Codex's conversation editor) are not shown yet.
+      registerCustomEditorProvider: () => new Disposable(() => {}),
+      // Lvce Editor does not forward `lvce://<extension id>` uris to extensions.
+      registerUriHandler: () => new Disposable(() => {}),
       // Panels are not restored after a restart, so serializers are never called.
       registerWebviewPanelSerializer: () => new Disposable(() => {}),
-      registerWebviewViewProvider: (viewId: string, provider: unknown) => {
-        host.webviewViewProviders.set(viewId, provider)
+      registerWebviewViewProvider: (viewId: string, provider: any, options?: any) => {
+        const registration = { extensionPath: host.getCallingExtension()?.path, options, provider }
+        host.webviewViewProviders.set(viewId, registration)
+        host.#onDidRegisterWebviewViewProvider.fire(viewId)
         return new Disposable(() => {
-          host.webviewViewProviders.delete(viewId)
+          if (host.webviewViewProviders.get(viewId) === registration) {
+            host.webviewViewProviders.delete(viewId)
+          }
         })
       },
       showErrorMessage: (message: string) => {
@@ -1194,6 +1354,7 @@ export class ExtensionHost {
       logLevel: 2,
       machineId: 'lvce-vscode-extension-host',
       onDidChangeLogLevel: Types.noneEvent,
+      onDidChangeShell: Types.noneEvent,
       onDidChangeTelemetryEnabled: Types.noneEvent,
       openExternal: () => Promise.resolve(false),
       remoteName: undefined,
@@ -1239,7 +1400,14 @@ export class ExtensionHost {
         { getSession: () => Promise.resolve(undefined), onDidChangeSessions: Types.noneEvent },
         onMissing,
       ),
-      chat: withFallback('chat', { registerMappedEditsProvider: () => new Disposable(() => {}) }, onMissing),
+      chat: withFallback(
+        'chat',
+        {
+          registerChatSessionItemProvider: () => new Disposable(() => {}),
+          registerMappedEditsProvider: () => new Disposable(() => {}),
+        },
+        onMissing,
+      ),
       commands: withFallback('commands', commands, onMissing),
       comments: withFallback('comments', {}, onMissing),
       debug: withFallback('debug', { activeDebugSession: undefined, breakpoints: [] }, onMissing),
@@ -1247,7 +1415,12 @@ export class ExtensionHost {
       extensions: withFallback('extensions', extensions, onMissing),
       l10n: withFallback('l10n', l10n, onMissing),
       languages: withFallback('languages', languages, onMissing),
-      lm: withFallback('lm', {}, onMissing),
+      // Codex's proposed `languageModelProxy` API: no proxy, as in VS Code without Copilot.
+      lm: withFallback(
+        'lm',
+        { isModelProxyAvailable: false, onDidChangeModelProxyAvailability: Types.noneEvent },
+        onMissing,
+      ),
       notebooks: withFallback('notebooks', {}, onMissing),
       scm: withFallback('scm', {}, onMissing),
       tasks: withFallback(

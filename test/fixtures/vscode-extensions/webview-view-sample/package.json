@@ -1,0 +1,32 @@
+{
+  "name": "webview-view-sample",
+  "displayName": "Webview View Sample",
+  "description": "Test fixture: a webview view in its own view container, like the Claude Code and Codex chats",
+  "publisher": "lvce-experiment",
+  "version": "0.0.1",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "main": "./extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "webviewViewSample",
+          "title": "Webview View Sample",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "webviewViewSample": [
+        {
+          "type": "webview",
+          "id": "webviewViewSample.chat",
+          "name": "Sample Chat"
+        }
+      ]
+    }
+  }
+}

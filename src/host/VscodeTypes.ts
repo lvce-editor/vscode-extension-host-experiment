@@ -1268,6 +1268,23 @@ export class NotebookCellOutputItem {
     return new NotebookCellOutputItem(new TextEncoder().encode(value), mime)
   }
 
+  static json(value: unknown, mime = 'text/x-json'): NotebookCellOutputItem {
+    return NotebookCellOutputItem.text(JSON.stringify(value, undefined, '\t'), mime)
+  }
+
+  static stdout(value: string): NotebookCellOutputItem {
+    return NotebookCellOutputItem.text(value, 'application/vnd.code.notebook.stdout')
+  }
+
+  static stderr(value: string): NotebookCellOutputItem {
+    return NotebookCellOutputItem.text(value, 'application/vnd.code.notebook.stderr')
+  }
+
+  static error(value: Error): NotebookCellOutputItem {
+    const error = { message: value?.message, name: value?.name, stack: value?.stack }
+    return NotebookCellOutputItem.json(error, 'application/vnd.code.notebook.error')
+  }
+
   data: Uint8Array
   mime: string
 

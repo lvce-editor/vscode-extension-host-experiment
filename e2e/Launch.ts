@@ -65,7 +65,14 @@ export const launch = async (
     XDG_DATA_HOME: join(profile, 'data'),
     XDG_STATE_HOME: join(profile, 'state'),
   }
-  for (const directory of Object.values(xdg)) {
+  // Claude Code and Codex keep sign-in state, settings and lock files in these
+  // directories (by default ~/.claude and ~/.codex). Tests start signed out and
+  // never touch the user's real ones.
+  const agentHomes = {
+    CLAUDE_CONFIG_DIR: join(profile, 'claude'),
+    CODEX_HOME: join(profile, 'codex'),
+  }
+  for (const directory of [...Object.values(xdg), ...Object.values(agentHomes)]) {
     await mkdir(directory, { recursive: true })
   }
   await mkdir(workspace, { recursive: true })
@@ -88,7 +95,17 @@ export const launch = async (
     }
   }
   delete env.ELECTRON_RUN_AS_NODE
-  Object.assign(env, xdg)
+  // API keys would sign the agents in.
+  for (const key of [
+    'ANTHROPIC_API_KEY',
+    'ANTHROPIC_AUTH_TOKEN',
+    'CLAUDE_CODE_OAUTH_TOKEN',
+    'OPENAI_API_KEY',
+    'CODEX_API_KEY',
+  ]) {
+    delete env[key]
+  }
+  Object.assign(env, xdg, agentHomes)
   const app = await _electron.launch({
     args: ['--no-sandbox', `--user-data-dir=${join(profile, 'chromium')}`, workspace],
     env,
@@ -130,10 +147,17 @@ export const launch = async (
   try {
     // The app must use the isolated profile, never the user's real settings.
     const childXdg = await app.evaluate(() => ({
+      CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
+      CODEX_HOME: process.env.CODEX_HOME,
       XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
       XDG_DATA_HOME: process.env.XDG_DATA_HOME,
     }))
-    if (childXdg.XDG_CONFIG_HOME !== xdg.XDG_CONFIG_HOME || childXdg.XDG_DATA_HOME !== xdg.XDG_DATA_HOME) {
+    if (
+      childXdg.XDG_CONFIG_HOME !== xdg.XDG_CONFIG_HOME ||
+      childXdg.XDG_DATA_HOME !== xdg.XDG_DATA_HOME ||
+      childXdg.CLAUDE_CONFIG_DIR !== agentHomes.CLAUDE_CONFIG_DIR ||
+      childXdg.CODEX_HOME !== agentHomes.CODEX_HOME
+    ) {
       throw new Error(`Electron app did not use the isolated profile: ${JSON.stringify(childXdg)}`)
     }
     page = await app.firstWindow({ timeout: 60_000 })

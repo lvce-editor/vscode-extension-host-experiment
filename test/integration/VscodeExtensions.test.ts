@@ -22,6 +22,22 @@ before(async () => {
   await downloadVscodeExtensions()
   workspace = await mkdtemp(join(tmpdir(), 'vscode-extension-host-test-'))
   storage = await mkdtemp(join(tmpdir(), 'vscode-extension-host-storage-'))
+  // Claude Code and Codex keep sign-in state and lock files in these
+  // directories (by default ~/.claude and ~/.codex): start signed out, without
+  // touching the user's real ones.
+  process.env.CLAUDE_CONFIG_DIR = join(storage, 'claude')
+  process.env.CODEX_HOME = join(storage, 'codex')
+  await mkdir(process.env.CLAUDE_CONFIG_DIR)
+  await mkdir(process.env.CODEX_HOME)
+  for (const key of [
+    'ANTHROPIC_API_KEY',
+    'ANTHROPIC_AUTH_TOKEN',
+    'CLAUDE_CODE_OAUTH_TOKEN',
+    'OPENAI_API_KEY',
+    'CODEX_API_KEY',
+  ]) {
+    delete process.env[key]
+  }
   host = new ExtensionHost({
     extensionsPath: paths.vscodeExtensions,
     settings: defaultSettings,
@@ -294,6 +310,30 @@ test('emoji completions (bierner.emojisense)', async () => {
   const item = items.find((candidate) => candidate.label === '::rocket 🚀')
   assert.ok(item, 'expected a rocket completion')
   assert.equal(item.snippet, ':rocket:')
+})
+
+test('claude code and codex activate and provide their chat views', async () => {
+  assert.equal(host.isActive('Anthropic.claude-code'), true)
+  assert.equal(host.isActive('openai.chatgpt'), true)
+  for (const viewId of ['claudeVSCodeSidebar', 'chatgpt.sidebarView']) {
+    // Codex opens its view with `workbench.view.extension.<container>` and `<view>.focus`.
+    assert.equal(await host.showWebviewView(viewId), true, viewId)
+    const view = host.webviewViews.get(viewId)
+    assert.ok(view, viewId)
+    assert.equal(view.options.enableScripts, true, viewId)
+    assert.match(view.html, /<script/, viewId)
+    // The extensions load their webview scripts from their own directory through asWebviewUri.
+    assert.ok(view.html.includes(`${host.webviews.getPanelUrl(view)}file/`), viewId)
+    // Like closing the view. Codex then stops waiting for its renderer, which
+    // no frame loads here; otherwise it reports a timeout 30 s later.
+    host.webviews.disposePanel(view)
+    assert.equal(host.webviewViews.has(viewId), false, viewId)
+  }
+  // Codex starts its bundled CLI (`codex app-server`), which needs its executable bit.
+  assert.ok(
+    host.logs.some((line) => line.includes('[CodexMcpConnection] Initialize received')),
+    'codex app-server started',
+  )
 })
 
 test('no extension used an unimplemented vscode API', () => {
