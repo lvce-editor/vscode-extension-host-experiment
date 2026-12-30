@@ -1,6 +1,6 @@
 import { expect } from 'playwright/test'
 import type { E2eTest } from '../E2eTest.ts'
-import { focusEnd, getWebview, openFile, runBridgeCommand } from '../Editor.ts'
+import { expectWebviewVariable, focusEnd, getWebview, openFile, runBridgeCommand } from '../Editor.ts'
 
 // The webview sample (test/fixtures/vscode-extensions/webview-sample) opens a
 // VS Code webview panel from its command. The panel loads a script, a style
@@ -39,6 +39,11 @@ export const test: E2eTest = {
       .toBeGreaterThan(300)
     const heading = webview.locator('h1.Heading')
     await expect(heading).toHaveText('Webview Sample', { timeout: 30_000 })
+    // The panel's CSP has no 'unsafe-inline' for styles, so its default styles
+    // come from a linked style sheet of the webview's own server.
+    await expectWebviewVariable(webview.locator('body'), 'color', '--vscode-foreground')
+    // main.css overrides the default button color of VS Code webviews.
+    await expect(webview.locator('#increment')).toHaveCSS('color', 'rgb(0, 0, 255)')
     // main.css, loaded through asWebviewUri.
     await expect(heading).toHaveCSS('color', 'rgb(0, 128, 0)')
     await expect

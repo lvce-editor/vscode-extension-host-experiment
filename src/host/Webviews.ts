@@ -32,7 +32,14 @@ import { tmpdir } from 'node:os'
 import { extname, join, sep } from 'node:path'
 import * as Types from './VscodeTypes.ts'
 import { parseMessage, stringifyMessage } from './WebviewMessages.ts'
-import { defaultTheme, getThemeScript, type WebviewTheme } from './WebviewTheme.ts'
+import {
+  defaultStyles,
+  defaultStylesPath,
+  defaultTheme,
+  getDefaultStyleScript,
+  getThemeScript,
+  type WebviewTheme,
+} from './WebviewTheme.ts'
 
 const { EventEmitter, Uri } = Types
 
@@ -129,6 +136,7 @@ export const injectApiScript = (html: string, scriptUrl: string): string => {
 export const getApiScript = (state: unknown, theme: WebviewTheme = defaultTheme): string => {
   return `(() => {
   ${getThemeScript(theme)}
+  ${getDefaultStyleScript()}
   let state = ${JSON.stringify(state ?? null).replaceAll('<', '\\u003c')}
   let port
   const pending = []
@@ -570,6 +578,11 @@ export class Webviews {
       const html = injectApiScript(panel.html, 'vscode-api.js')
       response.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': 'text/html; charset=utf-8' })
       response.end(html)
+      return
+    }
+    if (request.method === 'GET' && route === defaultStylesPath) {
+      response.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': 'text/css; charset=utf-8' })
+      response.end(defaultStyles)
       return
     }
     if (request.method === 'GET' && route === 'vscode-api.js') {
