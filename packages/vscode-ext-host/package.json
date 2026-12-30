@@ -1,0 +1,7 @@
+{
+  "name": "vscode-ext-host",
+  "private": true,
+  "description": "VS Code's own extension host, bundled without source changes from a pinned commit",
+  "license": "MIT",
+  "type": "module"
+}

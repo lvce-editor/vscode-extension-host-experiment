@@ -1,0 +1,7 @@
+{
+  "name": "vscode-compat-bridge",
+  "private": true,
+  "description": "Lvce Editor extension that connects the editor to vscode-compat-worker",
+  "license": "MIT",
+  "type": "module"
+}

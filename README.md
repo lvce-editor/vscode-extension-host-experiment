@@ -7,6 +7,13 @@ support) and tests it with 16 unmodified VS Code extensions: VS Code's own
 language extensions, popular third-party extensions from Open VSX, and the
 Claude Code and Codex AI coding agents, whose chat UIs are webviews.
 
+There are two hosts:
+
+- **Shim** (default): a hand-written `vscode` module, described in this document.
+- **VS Code's own extension host**, unmodified, with a web worker that answers its calls.
+  See [packages/README.md](packages/README.md) for its architecture, tested extensions and
+  gaps. `--host=vscode` selects it (`npm run prepare-app:vscode-host`, `npm run e2e:vscode-host`).
+
 ## Result
 
 Yes, at least for language extensions. Unmodified builds of VS Code's
@@ -404,5 +411,7 @@ See `scripts/Config.ts`: Lvce Editor `v0.130.8`, VS Code's
 `vscode.{html,css,typescript,json,php}-language-features@1.95.3` and
 `vscode.emmet@1.95.3` from Open VSX (built from the MIT-licensed Code - OSS
 sources), the third-party extensions listed above, and the linux-x64 builds of
-Claude Code and Codex. All are verified by sha256 and none are committed to
-this repository.
+Claude Code and Codex. The app with VS Code's own host also uses ESLint, Tailwind
+CSS IntelliSense, Prettier and Vue, and VS Code's source at a pinned commit
+(`packages/vscode-ext-host/scripts/vscodeVersion.ts`). All downloads are verified by
+sha256 and none are committed to this repository.

@@ -30,7 +30,11 @@ jobs:
         with:
           path: .tmp/cache
           key: downloads-${{ hashFiles('scripts/Config.ts') }}
+          # Only new or changed versions are downloaded. Every file is verified after a restore.
+          restore-keys: downloads-
       - run: npm ci
+      - name: Remove cached downloads that are no longer pinned
+        run: node scripts/pruneDownloads.ts
       - run: npm run type-check
       - run: npm run lint
       - run: npm test
@@ -60,6 +64,62 @@ jobs:
         with:
           name: e2e-videos
           path: .tmp/e2e-videos
+          if-no-files-found: ignore
+
+  # The same app with VS Code's own, unmodified extension host (packages/README.md).
+  vscode-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: vscode-host-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+      - name: Cache downloads (Lvce Editor .deb, VS Code extensions)
+        uses: actions/cache@v4
+        with:
+          path: .tmp/cache
+          key: vscode-host-downloads-${{ hashFiles('scripts/Config.ts') }}
+          restore-keys: vscode-host-downloads-
+      # The key contains the VS Code commit (vscodeVersion.ts) and everything the bundle is built from.
+      - name: Cache VS Code extension host bundle
+        uses: actions/cache@v4
+        with:
+          path: .tmp/vscode-ext-host
+          key: vscode-ext-host-${{ hashFiles('packages/vscode-ext-host/scripts/*.ts', 'packages/vscode-ext-host/protocol/index.js', 'package-lock.json') }}
+      - run: npm ci
+      - name: Remove cached downloads that are no longer pinned
+        run: node scripts/pruneDownloads.ts
+      - name: Build unmodified VS Code extension host and compat extension
+        run: npm run build:vscode-host
+      - name: Compat worker tests (VS Code's protocol)
+        run: npm run test:vscode-host
+      - name: Prepare patched Lvce Editor app
+        run: npm run prepare-app:vscode-host
+      - name: Install Playwright ffmpeg (video recording)
+        run: npx playwright install ffmpeg
+      - name: E2E tests (Electron, VS Code's extension host)
+        id: e2e
+        env:
+          E2E_RECORD_VIDEO: '1'
+        run: xvfb-run -a npm run e2e:vscode-host
+      - name: Upload logs, screenshots and compat worker reports
+        if: always() && steps.e2e.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vscode-host-e2e-artifacts
+          path: .tmp/e2e-artifacts-vscode-host
+          if-no-files-found: ignore
+      - name: Upload e2e videos
+        if: always() && steps.e2e.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vscode-host-e2e-videos
+          path: .tmp/e2e-videos-vscode-host
           if-no-files-found: ignore
 
   pages:

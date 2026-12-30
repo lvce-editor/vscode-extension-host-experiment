@@ -14,5 +14,5 @@
     "noImplicitAny": false,
     "useUnknownInCatchVariables": false
   },
-  "include": ["src", "scripts", "test", "e2e"]
+  "include": ["src", "scripts", "test", "e2e", "packages"]
 }

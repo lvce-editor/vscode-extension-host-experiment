@@ -2,16 +2,18 @@
 // .tmp/vscode-extensions/<id>.
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { getOpenVsxUrl, paths, vscodeExtensions } from './Config.ts'
+import { getOpenVsxUrl, getVsixFileName, paths, type PinnedExtension, vscodeExtensions } from './Config.ts'
 import { download } from './Download.ts'
 import { extractZip } from './Zip.ts'
 
-export const downloadVscodeExtensions = async (): Promise<void> => {
-  for (const extension of vscodeExtensions) {
-    const platform = 'targetPlatform' in extension ? `@${extension.targetPlatform}` : ''
-    const vsixPath = join(paths.cache, `${extension.id}-${extension.version}${platform}.vsix`)
+export const downloadVscodeExtensions = async (
+  extensions: readonly PinnedExtension[] = vscodeExtensions,
+  directory: string = paths.vscodeExtensions,
+): Promise<void> => {
+  for (const extension of extensions) {
+    const vsixPath = join(paths.cache, getVsixFileName(extension))
     await download(getOpenVsxUrl(extension), vsixPath, extension.sha256)
-    const target = join(paths.vscodeExtensions, extension.id)
+    const target = join(directory, extension.id)
     await rm(target, { force: true, recursive: true })
     const count = await extractZip(await readFile(vsixPath), target, 'extension/')
     console.info(`[download-extensions] ${extension.id}@${extension.version}: ${count} files`)

@@ -1,0 +1,14 @@
+{
+  "name": "text-probe",
+  "publisher": "lvce-test",
+  "version": "1.0.0",
+  "description": "Test extension: its completions contain the text that the extension sees",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:editorconfig",
+    "onLanguage:markdown"
+  ]
+}

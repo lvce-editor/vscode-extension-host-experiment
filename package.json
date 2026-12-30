@@ -8,13 +8,17 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.ts",
+    "build:vscode-host": "node scripts/buildVscodeHostExtension.ts",
     "download-extensions": "node scripts/downloadVscodeExtensions.ts",
     "prepare-app": "node scripts/prepareApp.ts",
+    "prepare-app:vscode-host": "node scripts/prepareApp.ts --host=vscode",
     "e2e": "node e2e/run.ts",
+    "e2e:vscode-host": "node e2e/run.ts --host=vscode",
     "format": "prettier --write .",
     "lint": "prettier --check .",
     "test": "node --test 'test/*.test.ts'",
     "type-check": "tsc",
+    "test:vscode-host": "node --import ./test/vscode-host/register.ts --test 'test/vscode-host/*.test.ts'",
     "test:integration": "node --test --test-concurrency=1 'test/integration/*.test.ts'"
   },
   "prettier": {
@@ -25,14 +29,22 @@
   "dependencies": {
     "@lvce-editor/api": "9.35.2",
     "@lvce-editor/rpc": "6.19.2",
+    "@lvce-editor/rpc-registry": "9.66.0",
     "vscode-uri": "^3.1.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@vscode/proxy-agent": "0.45.0",
     "esbuild": "^0.28.2",
+    "eslint": "9.39.4",
+    "http-proxy-agent": "7.0.2",
+    "https-proxy-agent": "7.0.6",
+    "minimist": "1.2.8",
     "playwright": "^1.65.2",
     "prettier": "^3.5.3",
-    "typescript": "^6.0.0"
+    "typescript": "^6.0.0",
+    "undici": "7.29.1",
+    "vscode-regexpp": "3.1.0"
   },
   "engines": {
     "node": ">=24"

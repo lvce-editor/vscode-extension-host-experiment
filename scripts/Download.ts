@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { basename, dirname } from 'node:path'
 
 const sha256 = (data: Uint8Array): string => createHash('sha256').update(data).digest('hex')
 
@@ -10,8 +10,10 @@ export const download = async (url: string, to: string, expectedSha256: string):
   if (existsSync(to)) {
     const actual = sha256(await readFile(to))
     if (actual === expectedSha256) {
+      console.info(`[download] cached, sha256 verified: ${basename(to)}`)
       return to
     }
+    console.warn(`[download] cached file has the wrong sha256, downloading again: ${basename(to)}`)
   }
   await mkdir(dirname(to), { recursive: true })
   console.info(`[download] ${url}`)

@@ -1,0 +1,7 @@
+{
+  "name": "vscode-compat-worker",
+  "private": true,
+  "description": "Web worker that answers the MainThread* calls of VS Code's unmodified extension host",
+  "license": "MIT",
+  "type": "module"
+}

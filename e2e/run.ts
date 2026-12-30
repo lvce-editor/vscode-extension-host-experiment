@@ -1,19 +1,28 @@
 // Runs the Electron e2e tests against the patched app created by
-// `npm run prepare-app`. Usage: node e2e/run.ts [filter]
+// `npm run prepare-app`. Usage: node e2e/run.ts [filter] [--host=shim|vscode]
+// --host=vscode runs e2e/vscode-host against the app with VS Code's own extension
+// host (`npm run prepare-app:vscode-host`). It also keeps the log, a screenshot and
+// the compat worker's report of passing tests.
 // With E2E_RECORD_VIDEO=1, each test is recorded to .tmp/e2e-videos together
 // with results.json and index.html (passing and failing tests alike).
-import { access, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { root } from '../scripts/Config.ts'
+import { parseHostKind, paths, root } from '../scripts/Config.ts'
 import type { E2eTest } from './E2eTest.ts'
-import { launch } from './Launch.ts'
+import { launch, type LaunchedApp } from './Launch.ts'
 import { type E2eResult, renderIndex } from './VideoReport.ts'
+import { getReportPath } from './VscodeHost.ts'
 
-const filter = process.argv[2] || ''
-const srcDir = join(root, 'e2e', 'src')
-const artifactsDir = join(root, '.tmp', 'e2e-artifacts')
-const videosDir = join(root, '.tmp', 'e2e-videos')
+const args = process.argv.slice(2)
+const host = parseHostKind(args)
+const filter = args.find((arg) => !arg.startsWith('--')) || ''
+const isVscodeHost = host === 'vscode'
+const suffix = isVscodeHost ? '-vscode-host' : ''
+const appPath = isVscodeHost ? paths.vscodeHostApp : paths.app
+const srcDir = join(root, 'e2e', isVscodeHost ? 'vscode-host' : 'src')
+const artifactsDir = join(root, '.tmp', `e2e-artifacts${suffix}`)
+const videosDir = join(root, '.tmp', `e2e-videos${suffix}`)
 const recordVideo = process.env.E2E_RECORD_VIDEO === '1'
 const testTimeout = 180_000
 
@@ -23,6 +32,21 @@ const fileExists = async (path: string): Promise<boolean> => {
     return true
   } catch {
     return false
+  }
+}
+
+const saveArtifacts = async (launched: LaunchedApp, baseName: string): Promise<void> => {
+  const prefix = join(artifactsDir, baseName)
+  await mkdir(artifactsDir, { recursive: true })
+  try {
+    await writeFile(`${prefix}.log`, launched.logs.join('\n'))
+    if (isVscodeHost && (await fileExists(getReportPath(launched)))) {
+      await copyFile(getReportPath(launched), `${prefix}.report.json`)
+    }
+    await launched.page.screenshot({ path: `${prefix}.png` })
+    await writeFile(`${prefix}.html`, await launched.page.content())
+  } catch (artifactError) {
+    console.error(`failed to save artifacts: ${artifactError}`)
   }
 }
 
@@ -55,24 +79,20 @@ for (const fileName of fileNames) {
   const baseName = fileName.replace(/\.ts$/, '')
   const videoFile = recordVideo ? `${baseName}.webm` : undefined
   const start = performance.now()
-  const launched = await launch(test.launch, videoFile ? { path: join(videosDir, videoFile) } : undefined)
+  const videoOptions = videoFile ? { path: join(videosDir, videoFile) } : undefined
+  const launched = await launch({ appPath, ...test.launch }, videoOptions)
   let error: string | undefined
   try {
     await withTimeout(test.run({ launched, page: launched.page }), testTimeout, `Test timed out after ${testTimeout}ms`)
     console.info(`✓ ${test.name} (${Math.round(performance.now() - start)}ms)`)
+    if (isVscodeHost) {
+      await saveArtifacts(launched, baseName)
+    }
   } catch (caught) {
     failed++
     error = String(caught?.stack || caught)
     console.error(`✗ ${test.name}\n${error}`)
-    const prefix = join(artifactsDir, baseName)
-    await mkdir(artifactsDir, { recursive: true })
-    try {
-      await launched.page.screenshot({ path: `${prefix}.png` })
-      await writeFile(`${prefix}.html`, await launched.page.content())
-      await writeFile(`${prefix}.log`, launched.logs.join('\n'))
-    } catch (artifactError) {
-      console.error(`failed to save artifacts: ${artifactError}`)
-    }
+    await saveArtifacts(launched, baseName)
   } finally {
     await launched[Symbol.asyncDispose]()
   }
