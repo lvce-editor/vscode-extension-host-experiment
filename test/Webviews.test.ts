@@ -335,3 +335,36 @@ test('showing a view without a provider fails after the timeout', async () => {
   assert.equal(await host.showWebviewView('unknown.view', { timeout: 10 }), false)
   assert.equal(host.webviews.panels.length, 0)
 })
+
+test('webviews load with the color theme that the bridge sends', async () => {
+  const css = (color: string) => `:root {\n  --MainBackground: ${color};\n}`
+  const kinds: number[] = []
+  const listener = host.vscode.window.onDidChangeActiveColorTheme(({ kind }: any) => kinds.push(kind))
+  const panel = host.vscode.window.createWebviewPanel('theme', 'Theme', 1, {})
+  const url = `${panel.webview.cspSource}/`
+  try {
+    await host.webviews.waitForWindowEvents(1)
+    // The bridge is not waiting for events: the frame loads without asking for the theme.
+    assert.equal((await request(`${url}info`)).status, 200)
+    assert.match(await getText(`${url}vscode-api.js`), /--vscode-editor-background: #1f1f1f;/)
+
+    const events = host.webviews.waitForWindowEvents()
+    const info = request(`${url}info`)
+    assert.deepEqual(await events, [{ type: 'theme' }])
+    host.setTheme({ css: css('#fafafa'), id: 'light' })
+    assert.equal((await info).status, 200)
+    assert.match(await getText(`${url}vscode-api.js`), /--vscode-editor-background: #fafafa;/)
+    assert.equal(host.vscode.window.activeColorTheme.kind, 1)
+    assert.deepEqual(kinds, [1])
+
+    // The frame also loads when the bridge does not answer.
+    const unanswered = host.webviews.waitForWindowEvents()
+    const lateInfo = request(`${url}info`)
+    await unanswered
+    assert.equal((await lateInfo).status, 200)
+  } finally {
+    listener.dispose()
+    panel.dispose()
+    host.setTheme(undefined)
+  }
+})

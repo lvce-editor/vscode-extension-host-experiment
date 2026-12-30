@@ -32,13 +32,17 @@ import { tmpdir } from 'node:os'
 import { extname, join, sep } from 'node:path'
 import * as Types from './VscodeTypes.ts'
 import { parseMessage, stringifyMessage } from './WebviewMessages.ts'
+import { defaultTheme, getThemeScript, type WebviewTheme } from './WebviewTheme.ts'
 
 const { EventEmitter, Uri } = Types
 
 export const webviewFileExtension = '.vscode-webview'
 
 export type WindowEvent =
-  { readonly type: 'open'; readonly uri: string } | { readonly type: 'close'; readonly uri: string }
+  | { readonly type: 'open'; readonly uri: string }
+  | { readonly type: 'close'; readonly uri: string }
+  // The bridge answers with `setTheme`.
+  | { readonly type: 'theme' }
 
 export interface WebviewsOptions {
   readonly log?: (message: string) => void
@@ -119,114 +123,12 @@ export const injectApiScript = (html: string, scriptUrl: string): string => {
   return script + html
 }
 
-// VS Code styles webviews with its theme: `--vscode-*` CSS variables on the
-// html element and a `vscode-dark` class on the body. Lvce Editor's theme is
-// not available to the Node process, so webviews get VS Code's default dark
-// theme (Dark Modern), matching `window.activeColorTheme.kind` (Dark).
-export const themeVariables: Record<string, string> = {
-  'font-family': 'system-ui, "Ubuntu", "Droid Sans", sans-serif',
-  'font-size': '13px',
-  'font-weight': 'normal',
-  'editor-font-family': '"Droid Sans Mono", "monospace", monospace',
-  'editor-font-size': '14px',
-  'editor-font-weight': 'normal',
-  foreground: '#cccccc',
-  descriptionForeground: '#9d9d9d',
-  disabledForeground: '#cccccc80',
-  errorForeground: '#f85149',
-  focusBorder: '#0078d4',
-  'icon-foreground': '#cccccc',
-  'widget-border': '#313131',
-  'widget-shadow': '#00000066',
-  'editor-background': '#1f1f1f',
-  'editor-foreground': '#cccccc',
-  'editorWidget-background': '#202020',
-  'editorWidget-foreground': '#cccccc',
-  'editorWidget-border': '#454545',
-  'sideBar-background': '#181818',
-  'sideBar-foreground': '#cccccc',
-  'sideBar-border': '#2b2b2b',
-  'sideBarTitle-foreground': '#cccccc',
-  'panel-background': '#181818',
-  'panel-border': '#2b2b2b',
-  'input-background': '#313131',
-  'input-foreground': '#cccccc',
-  'input-border': '#3c3c3c',
-  'input-placeholderForeground': '#989898',
-  'inputOption-activeBorder': '#2488db',
-  'dropdown-background': '#313131',
-  'dropdown-foreground': '#cccccc',
-  'dropdown-border': '#3c3c3c',
-  'checkbox-background': '#313131',
-  'checkbox-border': '#3c3c3c',
-  'button-background': '#0078d4',
-  'button-foreground': '#ffffff',
-  'button-hoverBackground': '#026ec1',
-  'button-border': '#ffffff12',
-  'button-secondaryBackground': '#313131',
-  'button-secondaryForeground': '#cccccc',
-  'button-secondaryHoverBackground': '#3c3c3c',
-  'badge-background': '#616161',
-  'badge-foreground': '#f8f8f8',
-  'list-hoverBackground': '#2a2d2e',
-  'list-activeSelectionBackground': '#04395e',
-  'list-activeSelectionForeground': '#ffffff',
-  'list-inactiveSelectionBackground': '#37373d',
-  'toolbar-hoverBackground': '#5a5d5e50',
-  'textLink-foreground': '#4daafc',
-  'textLink-activeForeground': '#4daafc',
-  'textPreformat-foreground': '#d0d0d0',
-  'textPreformat-background': '#3c3c3c',
-  'textCodeBlock-background': '#2b2b2b',
-  'textBlockQuote-background': '#2b2b2b',
-  'textBlockQuote-border': '#616161',
-  'scrollbarSlider-background': '#79797966',
-  'scrollbarSlider-hoverBackground': '#646464b3',
-  'scrollbarSlider-activeBackground': '#bfbfbf66',
-  'progressBar-background': '#0078d4',
-  'menu-background': '#1f1f1f',
-  'menu-foreground': '#cccccc',
-  'menu-selectionBackground': '#0078d4',
-  'menu-border': '#454545',
-  'notifications-background': '#1f1f1f',
-  'notifications-foreground': '#cccccc',
-  'editorError-foreground': '#f14c4c',
-  'editorWarning-foreground': '#cca700',
-  'editorInfo-foreground': '#3794ff',
-  'diffEditor-insertedTextBackground': '#9ccc2c33',
-  'diffEditor-removedTextBackground': '#ff000033',
-  'gitDecoration-addedResourceForeground': '#81b88b',
-  'gitDecoration-deletedResourceForeground': '#c74e39',
-  'gitDecoration-modifiedResourceForeground': '#e2c08d',
-}
-
-const getThemeScript = (): string => {
-  const style = Object.entries(themeVariables)
-    .map(([name, value]) => `--vscode-${name}: ${value};`)
-    .join(' ')
-  return `const applyTheme = () => {
-    document.documentElement.style.cssText += ${JSON.stringify(style)}
-    const applyBody = () => {
-      document.body.classList.add('vscode-dark')
-      document.body.dataset.vscodeThemeKind = 'vscode-dark'
-      document.body.dataset.vscodeThemeName = 'Dark Modern'
-      document.body.dataset.vscodeThemeId = 'Default Dark Modern'
-    }
-    if (document.body) {
-      applyBody()
-    } else {
-      document.addEventListener('DOMContentLoaded', applyBody, { once: true })
-    }
-  }
-  applyTheme()`
-}
-
 // Runs in the inner frame before the extension's scripts. Messages travel over
 // a MessagePort that the outer frame transfers after the frame has loaded, so
 // the port message is hidden from the extension's own message listeners.
-export const getApiScript = (state: unknown): string => {
+export const getApiScript = (state: unknown, theme: WebviewTheme = defaultTheme): string => {
   return `(() => {
-  ${getThemeScript()}
+  ${getThemeScript(theme)}
   let state = ${JSON.stringify(state ?? null).replaceAll('<', '\\u003c')}
   let port
   const pending = []
@@ -366,9 +268,41 @@ export class Webviews {
   #directory = ''
   #nextId = 1
   #listening: Promise<void> | undefined
+  #theme: WebviewTheme = defaultTheme
+  #themeRequest: { readonly promise: Promise<void>; readonly resolve: () => void } | undefined
 
   constructor(options: WebviewsOptions = {}) {
     this.#options = options
+  }
+
+  get theme(): WebviewTheme {
+    return this.#theme
+  }
+
+  setTheme(theme: WebviewTheme): void {
+    this.#theme = theme
+    this.#themeRequest?.resolve()
+  }
+
+  // Lvce Editor does not tell extensions when the color theme changes, so the
+  // bridge is asked for it each time a webview is about to load. While the
+  // bridge is not waiting for events, it is opening a webview and has just sent
+  // the theme. A webview still loads (with the last theme) without an answer.
+  async #refreshTheme(timeout = 1000): Promise<void> {
+    if (!this.#themeRequest) {
+      if (this.#waiters.length === 0) {
+        return
+      }
+      const { promise, resolve } = Promise.withResolvers<void>()
+      const timer = setTimeout(resolve, timeout)
+      this.#themeRequest = { promise, resolve }
+      void promise.then(() => {
+        clearTimeout(timer)
+        this.#themeRequest = undefined
+      })
+      this.#emit({ type: 'theme' })
+    }
+    await this.#themeRequest.promise
   }
 
   // The panel's origin, also its `webview.cspSource`.
@@ -640,7 +574,7 @@ export class Webviews {
     }
     if (request.method === 'GET' && route === 'vscode-api.js') {
       response.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': 'text/javascript; charset=utf-8' })
-      response.end(getApiScript(panel.state))
+      response.end(getApiScript(panel.state, this.#theme))
       return
     }
     if (request.method === 'GET' && route === 'events') {
@@ -648,6 +582,8 @@ export class Webviews {
       return
     }
     if (request.method === 'GET' && route === 'info') {
+      // The outer frame requests this before it loads the inner frame.
+      await this.#refreshTheme()
       response.writeHead(200, { ...corsHeaders, 'Content-Type': 'application/json' })
       response.end(
         JSON.stringify({

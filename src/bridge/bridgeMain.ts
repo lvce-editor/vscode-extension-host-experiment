@@ -5,6 +5,7 @@ import {
   activate as activateExtensionApi,
   closeUri,
   createNodeRpc,
+  executeCommand,
   getWorkspaceFolder,
   openUri,
   registerCommand,
@@ -27,6 +28,27 @@ interface TextDocument {
 
 let rpcPromise: Promise<Rpc> | undefined
 
+interface Theme {
+  readonly id: string
+  readonly css: string
+}
+
+// `@lvce-editor/api` has no function for the active color theme. These commands
+// return the theme's id and the CSS that Lvce Editor applied for it. Webviews
+// get VS Code's default theme when a Lvce Editor version does not have them.
+const getTheme = async (): Promise<Theme | undefined> => {
+  try {
+    const [id, css] = await Promise.all([
+      executeCommand('ColorTheme.getColorTheme'),
+      executeCommand('SimpleBrowserHost.getColorThemeCss'),
+    ])
+    return typeof css === 'string' && css ? { css, id: String(id) } : undefined
+  } catch (error) {
+    console.error(`[vscode-extension-host] failed to read the color theme: ${error}`)
+    return undefined
+  }
+}
+
 const createRpc = async (): Promise<Rpc> => {
   const rpc = (await createNodeRpc({ id: 'vscode-extension-host' })) as unknown as Rpc
   let workspaceFolder = ''
@@ -35,18 +57,15 @@ const createRpc = async (): Promise<Rpc> => {
   } catch {
     // no workspace folder
   }
-  await rpc.invoke('VscodeExtensionHost.initialize', { workspaceFolder })
+  await rpc.invoke('VscodeExtensionHost.initialize', { theme: await getTheme(), workspaceFolder })
   void handleWindowEvents(rpc)
   return rpc
 }
 
-interface WindowEvent {
-  readonly type: 'open' | 'close'
-  readonly uri: string
-}
+type WindowEvent = { readonly type: 'open' | 'close'; readonly uri: string } | { readonly type: 'theme' }
 
 // The Node process cannot call the bridge, so the bridge waits for its window
-// events: webview panels to open (reveal) or close.
+// events: webview panels to open (reveal) or close, and requests for the color theme.
 const handleWindowEvents = async (rpc: Rpc): Promise<void> => {
   for (;;) {
     let events: readonly WindowEvent[]
@@ -58,13 +77,16 @@ const handleWindowEvents = async (rpc: Rpc): Promise<void> => {
     }
     for (const event of events) {
       try {
-        if (event.type === 'open') {
+        if (event.type === 'theme') {
+          await rpc.invoke('VscodeExtensionHost.setTheme', await getTheme())
+        } else if (event.type === 'open') {
+          await rpc.invoke('VscodeExtensionHost.setTheme', await getTheme())
           await openUri(event.uri)
         } else if (event.type === 'close') {
           await closeUri(event.uri)
         }
       } catch (error) {
-        console.error(`[vscode-extension-host] ${event.type} ${event.uri} failed: ${error}`)
+        console.error(`[vscode-extension-host] ${JSON.stringify(event)} failed: ${error}`)
       }
     }
   }
