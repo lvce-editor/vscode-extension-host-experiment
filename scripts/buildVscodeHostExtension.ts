@@ -6,6 +6,7 @@
 //   node/launcherMain.js        (utility process: starts the unmodified host)
 //   node/extensionHostProcess.js, LICENSE.txt, ThirdPartyNotices.txt
 //   node/servicesMain.js        (utility process: file system and manifests)
+//   node/node_modules/@vscode/spdlog  (log files for the host, without the native module)
 //   vscode-extensions/<id>/     (VS Code extensions from Open VSX and test/fixtures)
 import { build, type Plugin } from 'esbuild'
 import { cp, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
@@ -69,6 +70,9 @@ export const buildCode = async (): Promise<void> => {
   await buildBrowser('packages/vscode-compat-worker/src/compatWorkerMain.ts', join(out, 'dist/compatWorkerMain.js'))
   await buildNode('packages/vscode-ext-host/src/launcherMain.ts', join(out, 'node/launcherMain.js'))
   await buildNode('packages/vscode-ext-host/src/servicesMain.ts', join(out, 'node/servicesMain.js'))
+  const spdlog = join(out, 'node/node_modules/@vscode/spdlog')
+  await buildNode('packages/vscode-ext-host/src/spdlog.ts', join(spdlog, 'index.js'))
+  await writeFile(join(spdlog, 'package.json'), '{ "name": "@vscode/spdlog", "type": "module", "main": "index.js" }\n')
   for (const file of await readdir(paths.vscodeExtHost)) {
     if (file !== 'protocol.js') {
       await cp(join(paths.vscodeExtHost, file), join(out, 'node', file))

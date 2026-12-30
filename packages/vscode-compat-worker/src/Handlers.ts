@@ -99,6 +99,7 @@ const createLanguageFeatureHandlers = (providers: Providers) => {
       })
     },
     $registerDocumentHighlightProvider: other,
+    $registerDocumentOnDropEditProvider: other,
     $registerDocumentLinkProvider: other,
     $registerDocumentRangeSemanticTokensProvider: other,
     $registerDocumentSemanticTokensProvider: other,
@@ -108,6 +109,7 @@ const createLanguageFeatureHandlers = (providers: Providers) => {
     $registerImplementationSupport: other,
     $registerInlayHintsProvider: other,
     $registerLinkedEditingRangeProvider: other,
+    $registerMultiDocumentHighlightProvider: other,
     $registerNavigateTypeSupport: (handle: number) => other(handle, []),
     $registerOnTypeFormattingSupport: other,
     $registerPasteEditProvider: other,

@@ -76,7 +76,7 @@ export const expectHover = async (page: Page, text: string | RegExp, timeout = 6
 // Lvce Editor's quick pick filters fuzzily and renders asynchronously. Waits
 // until the item is listed and the list has stopped changing, then clicks it,
 // so that a late update cannot move another item under the pointer.
-const selectQuickPickItem = async (page: Page, label: string): Promise<void> => {
+const selectQuickPickItem = async (page: Page, label: string | RegExp): Promise<void> => {
   const items = page.locator('.QuickPickItem')
   const item = items.filter({ hasText: label })
   await expect(item).toHaveCount(1, { timeout: 30_000 })
@@ -86,13 +86,26 @@ const selectQuickPickItem = async (page: Page, label: string): Promise<void> => 
         const before = await items.allTextContents()
         await page.waitForTimeout(300)
         const after = await items.allTextContents()
-        return JSON.stringify(before) === JSON.stringify(after) && after.some((text) => text.includes(label))
+        return JSON.stringify(before) === JSON.stringify(after) && after.some((text) => text.search(label) !== -1)
       },
       { timeout: 30_000 },
     )
     .toBe(true)
   await item.click()
 }
+
+// Runs a command from Lvce Editor's command palette. Exactly one listed item must match.
+export const runCommand = async (page: Page, query: string, label: string | RegExp = query): Promise<void> => {
+  const input = page.locator('#QuickPick input[name="QuickPickInput"]')
+  await expect(async () => {
+    await page.keyboard.press('Control+Shift+P')
+    await expect(input).toBeVisible({ timeout: 5000 })
+  }).toPass({ timeout: 30_000 })
+  await input.pressSequentially(query)
+  await selectQuickPickItem(page, label)
+}
+
+export const formatDocument = (page: Page): Promise<void> => runCommand(page, 'Format Document', /^Format Document$/)
 
 // Runs a bridge command from Lvce Editor's command palette, then selects an
 // item of the quick pick that the command shows.
@@ -104,12 +117,7 @@ export const runBridgeCommand = async (
   itemLabel: string,
 ): Promise<void> => {
   const input = page.locator('#QuickPick input[name="QuickPickInput"]')
-  await expect(async () => {
-    await page.keyboard.press('Control+Shift+P')
-    await expect(input).toBeVisible({ timeout: 5000 })
-  }).toPass({ timeout: 30_000 })
-  await input.pressSequentially(command)
-  await selectQuickPickItem(page, command)
+  await runCommand(page, command)
   await expect(input).toHaveAttribute('placeholder', placeholder, { timeout: 30_000 })
   await input.pressSequentially(query)
   await selectQuickPickItem(page, itemLabel)

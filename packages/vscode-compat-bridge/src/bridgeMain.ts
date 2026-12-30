@@ -62,6 +62,27 @@ const commandMap = {
   },
 }
 
+// Lvce Editor does not tell extensions that an editor was closed, so this asks for the
+// open ones. Files of requests that arrive in the meantime count as open: they can be
+// newer than the answer.
+const openEditorsInterval = 1000
+const requestedUris = new Set<string>()
+
+const watchOpenEditors = async (worker: Rpc): Promise<void> => {
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, openEditorsInterval))
+    requestedUris.clear()
+    try {
+      const uris = await executeCommand('GetActiveEditor.getOpenEditorUris')
+      if (Array.isArray(uris)) {
+        await worker.invoke('VscodeCompat.retainDocuments', [...uris, ...requestedUris])
+      }
+    } catch (error) {
+      console.error(`[vscode-compat] failed to update the open editors: ${error}`)
+    }
+  }
+}
+
 const start = async (): Promise<Rpc> => {
   const worker = (await createRpc({ commandMap, id: 'vscode-compat.worker' })) as unknown as Rpc
   const [hostPort, servicesPort, workspaceFolder, settings] = await Promise.all([
@@ -76,6 +97,7 @@ const start = async (): Promise<Rpc> => {
     settings: settings ?? {},
     workspaceFolder: toPath(workspaceFolder || ''),
   })
+  void watchOpenEditors(worker)
   return worker
 }
 
@@ -93,6 +115,11 @@ const invoke = async (method: string, ...params: readonly unknown[]): Promise<an
   return worker.invoke(method, ...params)
 }
 
+const request = (method: string, document: TextDocument, ...params: readonly unknown[]): Promise<any> => {
+  requestedUris.add(document.uri)
+  return invoke(method, document, ...params)
+}
+
 const getId = (method: string, languageId: string): string => `${providerPrefix}.${method}.${languageId}`
 
 let isActivated = false
@@ -108,10 +135,11 @@ export const activate = async (): Promise<void> => {
       id: getId('provideCompletions', languageId),
       languageId,
       provideCompletions: ({ text, uri }: TextDocument, offset: number) =>
-        invoke('VscodeCompat.provideCompletions', { languageId, text, uri }, offset),
+        request('VscodeCompat.provideCompletions', { languageId, text, uri }, offset),
     })
     registerFormattingProvider({
-      format: ({ text, uri }: TextDocument) => invoke('VscodeCompat.provideFormattingEdits', { languageId, text, uri }),
+      format: ({ text, uri }: TextDocument) =>
+        request('VscodeCompat.provideFormattingEdits', { languageId, text, uri }),
       id: getId('provideFormattingEdits', languageId),
       languageId,
     } as any)
@@ -121,7 +149,7 @@ export const activate = async (): Promise<void> => {
       id: getId('provideDiagnostics', languageId),
       languageId,
       provideDiagnostics: ({ text, uri }: TextDocument) =>
-        invoke('VscodeCompat.provideDiagnostics', { languageId, text, uri }),
+        request('VscodeCompat.provideDiagnostics', { languageId, text, uri }),
     })
   }
   for (const languageId of hoverLanguages) {
@@ -129,7 +157,7 @@ export const activate = async (): Promise<void> => {
       id: getId('provideHover', languageId),
       languageId,
       provideHover: ({ text, uri }: TextDocument, offset: number) =>
-        invoke('VscodeCompat.provideHover', { languageId, text, uri }, offset),
+        request('VscodeCompat.provideHover', { languageId, text, uri }, offset),
     })
   }
   registerFileChangeHandler((changes) => {

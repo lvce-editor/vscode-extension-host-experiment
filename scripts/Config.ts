@@ -197,5 +197,8 @@ export const lvceLanguageFeatureExtensions = [
 // Lvce Editor's own ports of these tools, which would hide the VS Code extensions.
 export const lvceToolExtensions = ['builtin.eslint', 'builtin.prettier']
 
+// Everything of Lvce Editor that could answer instead of a VS Code extension.
+export const lvceCompetingExtensions = [...lvceLanguageFeatureExtensions, ...lvceToolExtensions]
+
 // The patched app uses its own configuration and data directories.
 export const applicationName = 'lvce-vscode-experiment'

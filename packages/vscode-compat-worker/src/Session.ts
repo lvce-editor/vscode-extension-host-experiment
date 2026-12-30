@@ -390,11 +390,16 @@ export class Session {
       created: renamed.map(([, to]) => toComponents(to)),
       deleted: [...deleted, ...renamed.map(([from]) => from)].map(toComponents),
     })
+    this.scheduleReport()
   }
 
   // Lvce Editor does not report closed editors. The bridge sends the open ones.
   retainDocuments(uris: readonly string[]): readonly string[] {
-    return this.#documents.retain(uris.map(normalizeUri))
+    const closed = this.#documents.retain(uris.map(normalizeUri))
+    if (closed.length > 0) {
+      this.scheduleReport()
+    }
+    return closed
   }
 
   getReport() {

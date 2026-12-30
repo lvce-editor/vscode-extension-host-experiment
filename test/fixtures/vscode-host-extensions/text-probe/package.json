@@ -8,6 +8,7 @@
   },
   "main": "./extension.js",
   "activationEvents": [
-    "onLanguage:editorconfig"
+    "onLanguage:editorconfig",
+    "onLanguage:markdown"
   ]
 }
