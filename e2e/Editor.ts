@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { expect, type FrameLocator, type Locator, type Page } from 'playwright/test'
 
 export const openFile = async (page: Page, fileName: string): Promise<void> => {
@@ -127,6 +128,28 @@ export const runBridgeCommand = async (
   await expect(input).toHaveAttribute('placeholder', placeholder, { timeout: 30_000 })
   await input.fill(query)
   await selectQuickPickItem(page, itemLabel)
+}
+
+// The tab shows an image that has loaded and whose svg source contains the text.
+export const expectTabIcon = async (page: Page, title: string, svgText: string): Promise<void> => {
+  const icon = page.locator('.MainTab', { hasText: title }).locator('img.TabIcon')
+  await expect
+    .poll(
+      async () => {
+        const src = (await icon.getAttribute('src', { timeout: 5000 })) || ''
+        const prefix = 'data:image/svg+xml;base64,'
+        return src.startsWith(prefix) ? Buffer.from(src.slice(prefix.length), 'base64').toString() : src
+      },
+      { message: `icon of the tab ${title}`, timeout: 30_000 },
+    )
+    .toContain(svgText)
+  await expect.poll(() => icon.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
+}
+
+// The tab shows the icon file of a VS Code view container in the icon color of the theme.
+export const expectContainerIcon = async (page: Page, title: string, iconPath: string): Promise<void> => {
+  await expectTabIcon(page, title, (await readFile(iconPath)).toString('base64'))
+  await expectTabIcon(page, title, '<feFlood flood-color="')
 }
 
 // The html of a VS Code webview is in an inner frame of Lvce Editor's webview frame.

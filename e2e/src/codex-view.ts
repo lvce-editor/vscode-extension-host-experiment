@@ -1,6 +1,16 @@
+import { join } from 'node:path'
 import { expect } from 'playwright/test'
 import type { E2eTest } from '../E2eTest.ts'
-import { expectLvceTheme, expectPageBackground, focusEnd, getWebview, openFile, runBridgeCommand } from '../Editor.ts'
+import { paths } from '../../scripts/Config.ts'
+import {
+  expectContainerIcon,
+  expectLvceTheme,
+  expectPageBackground,
+  focusEnd,
+  getWebview,
+  openFile,
+  runBridgeCommand,
+} from '../Editor.ts'
 
 // OpenAI's Codex extension (openai.chatgpt from Open VSX), unmodified. Its
 // command opens the Codex chat, a webview view in a view container, which is
@@ -22,6 +32,8 @@ export const test: E2eTest = {
       'Open Codex Sidebar',
     )
     await expect(page.locator('.MainTab', { hasText: 'Codex' })).toBeVisible({ timeout: 30_000 })
+    // The icon of the view container.
+    await expectContainerIcon(page, 'Codex', join(paths.vscodeExtensions, 'openai.chatgpt/resources/blossom-white.svg'))
     const webview = getWebview(page)
     // The webview asks the extension for the account over Codex's RPC protocol
     // (webview -> extension -> codex app-server) and shows the answer: signed out.

@@ -39,6 +39,11 @@ exports.activate = (context) => {
         enableScripts: true,
         localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media')],
       })
+      const media = vscode.Uri.joinPath(context.extensionUri, 'media')
+      panel.iconPath = {
+        dark: vscode.Uri.joinPath(media, 'tab-dark.svg'),
+        light: vscode.Uri.joinPath(media, 'tab-light.svg'),
+      }
       let count = 0
       panel.webview.onDidReceiveMessage((message) => {
         switch (message.type) {
@@ -47,6 +52,9 @@ exports.activate = (context) => {
             break
           case 'increment':
             count += message.amount
+            if (count === 2) {
+              panel.iconPath = vscode.Uri.joinPath(media, 'tab-done.svg')
+            }
             panel.webview.postMessage({ type: 'count', count })
             break
         }

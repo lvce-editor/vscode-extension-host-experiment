@@ -31,6 +31,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { extname, join, sep } from 'node:path'
 import * as Types from './VscodeTypes.ts'
+import { getIconUrl, parseIconPath, type WebviewIcon } from './WebviewIcons.ts'
 import { parseMessage, stringifyMessage } from './WebviewMessages.ts'
 import {
   defaultStyles,
@@ -46,7 +47,9 @@ const { EventEmitter, Uri } = Types
 export const webviewFileExtension = '.vscode-webview'
 
 export type WindowEvent =
-  | { readonly type: 'open'; readonly uri: string }
+  | { readonly type: 'open'; readonly uri: string; readonly icon?: string }
+  // The icon of an open tab changed. An empty icon restores Lvce Editor's file icon.
+  | { readonly type: 'icon'; readonly uri: string; readonly icon: string }
   | { readonly type: 'close'; readonly uri: string }
   // The bridge answers with `setTheme`.
   | { readonly type: 'theme' }
@@ -65,6 +68,7 @@ interface CreatePanelOptions {
   readonly title: string
   readonly showOptions?: number | { readonly viewColumn?: number; readonly preserveFocus?: boolean }
   readonly options?: any
+  readonly icon?: WebviewIcon
 }
 
 interface EventClient {
@@ -229,6 +233,9 @@ export class WebviewPanelState {
   html = ''
   htmlVersion = 0
   title: string
+  icon: WebviewIcon | undefined
+  // The url of `icon` in the current color theme, or an empty string.
+  iconUrl = ''
   options: any
   panelOptions: any
   state: unknown = undefined
@@ -271,6 +278,7 @@ export class Webviews {
   readonly #panels = new Map<number, WebviewPanelState>()
   readonly #events: WindowEvent[] = []
   readonly #waiters: ((events: WindowEvent[]) => void)[] = []
+  #flushTimer: NodeJS.Immediate | undefined
   #server: Server | undefined
   #port = 0
   #directory = ''
@@ -290,6 +298,9 @@ export class Webviews {
   setTheme(theme: WebviewTheme): void {
     this.#theme = theme
     this.#themeRequest?.resolve()
+    for (const panel of this.#panels.values()) {
+      this.#updateIcon(panel)
+    }
   }
 
   // Lvce Editor does not tell extensions when the color theme changes, so the
@@ -397,12 +408,50 @@ export class Webviews {
 
   #emit(event: WindowEvent): void {
     this.#events.push(event)
-    const waiters = this.#waiters.splice(0)
-    if (waiters.length > 0) {
+    // Extensions set `iconPath` right after they create a panel, so the event
+    // waits for them. The tab then opens with its icon.
+    this.#flushTimer ||= setImmediate(() => {
+      this.#flushTimer = undefined
+      if (this.#events.length === 0 || this.#waiters.length === 0) {
+        return
+      }
       const events = this.#events.splice(0)
-      for (const waiter of waiters) {
+      for (const waiter of this.#waiters.splice(0)) {
         waiter(events)
       }
+    })
+  }
+
+  #emitOpen(panel: WebviewPanelState): void {
+    this.#emit({ type: 'open', uri: panel.uri, ...(panel.iconUrl && { icon: panel.iconUrl }) })
+  }
+
+  setIcon(panel: WebviewPanelState, icon: WebviewIcon | undefined): void {
+    panel.icon = icon
+    this.#updateIcon(panel)
+  }
+
+  #getIconUrl(panel: WebviewPanelState): string {
+    try {
+      return panel.icon ? getIconUrl(panel.icon, this.#theme) : ''
+    } catch (error) {
+      this.#options.log?.(`[webviews] cannot use the icon of ${panel.viewType}: ${error}`)
+      return ''
+    }
+  }
+
+  #updateIcon(panel: WebviewPanelState): void {
+    const icon = this.#getIconUrl(panel)
+    if (panel.isDisposed || panel.iconUrl === icon) {
+      return
+    }
+    panel.iconUrl = icon
+    const { uri } = panel
+    const index = this.#events.findIndex((event) => event.type === 'open' && event.uri === uri)
+    if (index === -1) {
+      this.#emit({ icon, type: 'icon', uri })
+    } else {
+      this.#events[index] = { type: 'open', uri, ...(icon && { icon }) }
     }
   }
 
@@ -434,7 +483,7 @@ export class Webviews {
 
   reveal(panel: WebviewPanelState): void {
     if (!panel.isDisposed) {
-      this.#emit({ type: 'open', uri: panel.uri })
+      this.#emitOpen(panel)
     }
   }
 
@@ -451,7 +500,9 @@ export class Webviews {
     const content = { title: options.title, url: this.getPanelUrl(panel), viewType: options.viewType }
     writeFileSync(filePath, JSON.stringify(content), { mode: 0o600 })
     this.#panels.set(id, panel)
-    this.#emit({ type: 'open', uri: panel.uri })
+    panel.icon = options.icon
+    panel.iconUrl = this.#getIconUrl(panel)
+    this.#emitOpen(panel)
     return panel
   }
 
@@ -675,12 +726,19 @@ const createWebviewApi = (webviews: Webviews, panel: WebviewPanelState): any => 
 // The `vscode.WebviewPanel` object for a panel.
 export const createWebviewPanelApi = (webviews: Webviews, panel: WebviewPanelState): any => {
   const webview = createWebviewApi(webviews, panel)
+  let iconPath: unknown
   const api = {
     get active() {
       return panel.active
     },
     dispose: () => webviews.disposePanel(panel),
-    iconPath: undefined as unknown,
+    get iconPath() {
+      return iconPath
+    },
+    set iconPath(value: unknown) {
+      iconPath = value
+      webviews.setIcon(panel, parseIconPath(value))
+    },
     onDidChangeViewState: panel.onDidChangeViewState.event,
     onDidDispose: panel.onDidDispose.event,
     get options() {
