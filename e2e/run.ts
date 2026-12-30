@@ -7,7 +7,7 @@
 // extension (scripts/prepareExtensionApp.ts). It must run without network: e2e/offline.sh.
 // With E2E_RECORD_VIDEO=1, each test is recorded to .tmp/e2e-videos together
 // with results.json and index.html (passing and failing tests alike).
-import { access, copyFile, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseHostKind, paths, root } from '../scripts/Config.ts'
@@ -106,9 +106,8 @@ if (recordVideo) {
   await rm(videosDir, { force: true, recursive: true })
   await mkdir(videosDir, { recursive: true })
 }
-let failed = 0
-const results: E2eResult[] = []
-for (const { baseName, test } of tests) {
+
+const runTest = async ({ baseName, test }: NamedTest): Promise<E2eResult> => {
   const videoFile = recordVideo ? `${baseName}.webm` : undefined
   const start = performance.now()
   const videoOptions = videoFile ? { path: join(videosDir, videoFile) } : undefined
@@ -116,14 +115,11 @@ for (const { baseName, test } of tests) {
   let error: string | undefined
   try {
     await withTimeout(test.run({ launched, page: launched.page }), testTimeout, `Test timed out after ${testTimeout}ms`)
-    console.info(`✓ ${test.name} (${Math.round(performance.now() - start)}ms)`)
     if (isVscodeHost) {
       await saveArtifacts(launched, baseName)
     }
   } catch (caught) {
-    failed++
     error = String(caught?.stack || caught)
-    console.error(`✗ ${test.name}\n${error}`)
     await saveArtifacts(launched, baseName)
   } finally {
     await launched[Symbol.asyncDispose]()
@@ -133,8 +129,44 @@ for (const { baseName, test } of tests) {
   if (videoFile && !video) {
     console.error(`no recording was saved for ${test.name}`)
   }
-  results.push({ name: test.name, status: error ? 'failed' : 'passed', durationMs, error, video })
+  return { name: test.name, status: error ? 'failed' : 'passed', durationMs, error, video }
 }
+
+// Lvce Editor has rare races, for example it can lose a key or a click. With several hundred tests,
+// one of them fails in most runs, so a test of an extension gets a second try in a new app. This
+// is never silent: the first failure is logged, in the results, and a warning in GitHub Actions.
+const runTestWithRetry = async (namedTest: NamedTest): Promise<E2eResult> => {
+  const result = await runTest(namedTest)
+  if (!extensionId || !result.error) {
+    return result
+  }
+  const { baseName, test } = namedTest
+  console.error(`↻ ${test.name}: failed, trying again\n${result.error}`)
+  for (const directory of [artifactsDir, videosDir]) {
+    const fileNames = (await fileExists(directory)) ? await readdir(directory) : []
+    for (const fileName of fileNames.filter((name) => name.startsWith(`${baseName}.`))) {
+      await rename(join(directory, fileName), join(directory, `first-try-${fileName}`))
+    }
+  }
+  const second = await runTest(namedTest)
+  if (process.env.GITHUB_ACTIONS && !second.error) {
+    console.info(`::warning title=Passed only on the second try::${extensionId}: ${test.name}`)
+  }
+  return { ...second, firstError: result.error }
+}
+
+const results: E2eResult[] = []
+for (const namedTest of tests) {
+  const result = await runTestWithRetry(namedTest)
+  results.push(result)
+  if (result.error) {
+    console.error(`✗ ${result.name}\n${result.error}`)
+  } else {
+    const note = result.firstError ? ', second try' : ''
+    console.info(`✓ ${result.name} (${Math.round(result.durationMs)}ms${note})`)
+  }
+}
+const failed = results.filter((result) => result.status === 'failed').length
 if (recordVideo && results.length > 0) {
   await writeFile(join(videosDir, 'results.json'), JSON.stringify(results, null, 2) + '\n')
   await writeFile(join(videosDir, 'index.html'), renderIndex(results))

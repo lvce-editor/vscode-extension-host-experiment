@@ -5,6 +5,8 @@ export interface E2eResult {
   readonly status: 'passed' | 'failed'
   readonly durationMs: number
   readonly error?: string
+  // Why the first try failed, if the test needed a second one.
+  readonly firstError?: string
   // File name of the recording, relative to the report directory, if one was saved.
   readonly video?: string
 }
@@ -26,11 +28,14 @@ export const renderIndex = (results: readonly E2eResult[]): string => {
         ? `<video controls preload="metadata" width="960" src="${escapeHtml(result.video)}"></video>`
         : '<p class="missing">No recording was saved for this test.</p>'
       const error = result.error ? `<pre class="error">${escapeHtml(result.error)}</pre>` : ''
+      const firstError = result.firstError
+        ? `<p>The first try failed:</p><pre class="error">${escapeHtml(result.firstError)}</pre>`
+        : ''
       return `    <section class="${result.status}">
       <h2><span class="badge">${result.status === 'passed' ? 'Passed' : 'Failed'}</span> ${escapeHtml(result.name)}</h2>
       <p class="duration">${Math.round(result.durationMs)} ms</p>
       ${video}
-      ${error}
+      ${error}${firstError}
     </section>`
     })
     .join('\n')

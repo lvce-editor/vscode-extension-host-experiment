@@ -223,6 +223,9 @@ How it works:
 - **No network.** `e2e/offline.sh` runs the tests in a network namespace that has only the
   loopback interface, so extensions cannot send telemetry or anything else. `e2e/run.ts`
   refuses to run these tests if another interface exists. Downloads happen before that.
+- A test that fails gets a second try in a new app, because Lvce Editor has rare races (see the gaps
+  below). The log, the results and a warning in GitHub Actions name each test that needed it, and
+  the files of the first try are kept as `first-try-*`.
 - `e2e/probe/probe.sh <id>` runs the same tests against the extension host alone, without
   Lvce Editor. This is faster while writing them, but only the e2e tests count.
 

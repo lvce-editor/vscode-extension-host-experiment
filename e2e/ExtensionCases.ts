@@ -124,9 +124,11 @@ const expectText = async (page: Page, text: string, wait = timeout): Promise<voi
 // Lvce Editor can lose the content of the panel when a tab is chosen while the panel opens,
 // so the tab is only clicked if it is not selected already.
 const openProblems = async (page: Page): Promise<void> => {
-  await runCommand(page, 'Layout: Toggle Panel')
   const tab = page.locator('.PanelTab[name="Problems"]')
-  await expect(tab).toBeVisible()
+  if (!(await tab.isVisible())) {
+    await runCommand(page, 'Layout: Toggle Panel')
+    await expect(tab).toBeVisible()
+  }
   if ((await tab.getAttribute('aria-selected')) !== 'true') {
     await tab.click()
   }
@@ -137,14 +139,28 @@ const showProblems = async (page: Page): Promise<Locator> => {
   return page.locator('.ProblemLabel')
 }
 
-// Lvce Editor sometimes counts the problems but leaves the list empty. Then the panel is opened again.
+// Adds a space at the end of the file and removes it again.
+const editAndRestore = async (page: Page): Promise<void> => {
+  await page.locator('.EditorRow').last().click({ timeout: 2000 })
+  await page.keyboard.insertText(' ')
+  await page.waitForTimeout(1000)
+  await page.keyboard.press('Backspace')
+}
+
+// Some language servers, for example the one for Luau, answer before they have their settings
+// and check the file again only after an edit. And Lvce Editor sometimes has the problems but
+// leaves the list empty until the panel is opened again.
 const expectProblem = async (page: Page, problem: Locator): Promise<void> => {
   await expect(async () => {
+    await openProblems(page)
     try {
       await expect(problem).toBeVisible({ timeout: Math.min(timeout, 15_000) })
     } catch (error) {
-      await page.locator('.Panel button[title="Close"]').click({ timeout: 2000 })
-      await openProblems(page)
+      if ((await page.locator('.Diagnostic').count()) === 0) {
+        await editAndRestore(page)
+      } else {
+        await page.locator('.Panel button[title="Close"]').click({ timeout: 2000 })
+      }
       throw error
     }
   }).toPass({ timeout: timeout * 2 })

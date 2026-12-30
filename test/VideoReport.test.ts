@@ -32,3 +32,9 @@ test('escapes test names and errors and handles a missing recording', () => {
   assert.doesNotMatch(html, /<script>/)
   assert.match(html, /No recording was saved for this test/)
 })
+
+test('shows why the first try failed if a test needed a second one', () => {
+  const html = renderIndex([{ durationMs: 1, firstError: 'Error: <lost key>', name: 'a', status: 'passed' }])
+  assert.match(html, /<span class="badge">Passed<\/span> a/)
+  assert.match(html, /The first try failed:<\/p><pre class="error">Error: &lt;lost key&gt;<\/pre>/)
+})
