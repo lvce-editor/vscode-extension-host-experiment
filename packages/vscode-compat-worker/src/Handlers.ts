@@ -1,18 +1,22 @@
 // Implementations of the MainThread* methods. Everything that is not here is either
 // listed in AcceptedMethods.ts or fails with a NotImplementedError.
-import { URI, type UriComponents, VSBuffer } from '../../vscode-ext-host/protocol/index.js'
+import { type Methods, URI, type UriComponents, VSBuffer } from '../../vscode-ext-host/protocol/index.js'
 import type { CallLog } from './CallLog.ts'
-import type { Documents } from './Documents.ts'
+import { type Documents, getEditorId, getEditorUri } from './Documents.ts'
+import type { Editor } from './Editor.ts'
 import type { MainThreadHandlers } from './MainThread.ts'
 import type { Markers } from './Markers.ts'
 import type { ProviderKind, Providers } from './Providers.ts'
 import type { InstalledExtension } from './Manifests.ts'
+import { createQuickInputHandlers } from './QuickInput.ts'
+import { StatusBar } from './StatusBar.ts'
 
 export type Invoke = (method: string, ...args: readonly unknown[]) => Promise<any>
 
 export interface HandlerContext {
   readonly activateByEvent: (event: string) => Promise<void>
   readonly documents: Documents
+  readonly editor: Editor
   readonly errors: string[]
   readonly executeContributedCommand: (id: string, args: readonly unknown[]) => Promise<unknown>
   readonly extensions: readonly InstalledExtension[]
@@ -21,8 +25,12 @@ export interface HandlerContext {
   readonly markers: Markers
   readonly onActivated: (extensionId: string) => void
   readonly providers: Providers
+  // Calls a function of the bridge, which has access to Lvce Editor.
+  readonly bridge: Invoke
+  readonly quickInputHost: Methods
   readonly services: Invoke
   readonly showMessage: (type: 'error' | 'info' | 'warning', message: string) => void
+  readonly updateSetting: (key: string, value: unknown) => void
   readonly workspaceFolder: string
 }
 
@@ -69,7 +77,7 @@ const createLanguageFeatureHandlers = (providers: Providers) => {
   const other = register('other')
   return {
     $registerCallHierarchyProvider: other,
-    $registerCodeActionSupport: other,
+    $registerCodeActionSupport: register('code-action'),
     $registerCodeLensSupport: other,
     $registerCompletionsProvider(
       handle: number,
@@ -87,7 +95,7 @@ const createLanguageFeatureHandlers = (providers: Providers) => {
       })
     },
     $registerDeclarationSupport: other,
-    $registerDefinitionSupport: other,
+    $registerDefinitionSupport: register('definition'),
     $registerDocumentColorProvider: other,
     $registerDocumentFormattingSupport(handle: number, selector: any, extensionId: { value: string }) {
       providers.register({
@@ -103,10 +111,10 @@ const createLanguageFeatureHandlers = (providers: Providers) => {
     $registerDocumentLinkProvider: other,
     $registerDocumentRangeSemanticTokensProvider: other,
     $registerDocumentSemanticTokensProvider: other,
-    $registerDocumentSymbolProvider: other,
+    $registerDocumentSymbolProvider: register('document-symbol'),
     $registerFoldingRangeProvider: other,
     $registerHoverProvider: register('hover'),
-    $registerImplementationSupport: other,
+    $registerImplementationSupport: register('implementation'),
     $registerInlayHintsProvider: other,
     $registerLinkedEditingRangeProvider: other,
     $registerMultiDocumentHighlightProvider: other,
@@ -122,11 +130,11 @@ const createLanguageFeatureHandlers = (providers: Providers) => {
         triggerCharacters: [],
       })
     },
-    $registerReferenceSupport: other,
-    $registerRenameSupport: other,
+    $registerReferenceSupport: register('reference'),
+    $registerRenameSupport: register('rename'),
     $registerSelectionRangeProvider: other,
-    $registerSignatureHelpProvider: other,
-    $registerTypeDefinitionSupport: other,
+    $registerSignatureHelpProvider: register('signature-help'),
+    $registerTypeDefinitionSupport: register('type-definition'),
     $registerTypeHierarchyProvider: other,
     // Word patterns and bracket rules: the host keeps its own copy for word ranges.
     $setLanguageConfiguration() {},
@@ -135,12 +143,15 @@ const createLanguageFeatureHandlers = (providers: Providers) => {
 }
 
 export const createHandlers = (context: HandlerContext): MainThreadHandlers => {
-  const { documents, errors, extensions, log, markers, providers, services, workspaceFolder } = context
+  const { documents, editor, errors, log, markers, providers, services, workspaceFolder } = context
   const commands = new Set<string>()
   const contextKeys = new Map<string, unknown>()
+  const statusBar = new StatusBar(context.bridge)
   const locks = new Map<string, { readonly extensionId: string; readonly release: () => void }>()
   const lockQueues = new Map<string, Promise<void>>()
   let outputChannelId = 0
+
+  const files = createFileHandlers(services, log)
 
   const reportError = (error: any, prefix = ''): void => {
     const message = `${prefix}${error?.message || error?.stack || JSON.stringify(error)}`
@@ -148,7 +159,40 @@ export const createHandlers = (context: HandlerContext): MainThreadHandlers => {
     console.error(`[vscode-compat] ${message}`)
   }
 
+  // Edits of open files go through Lvce Editor, the others are written to disk.
+  const applyWorkspaceEdit = async (edits: readonly any[]): Promise<boolean> => {
+    const textEdits = new Map<string, { range: any; text: string }[]>()
+    for (const edit of edits) {
+      if (edit.textEdit) {
+        const uri = reviveUri(edit.resource)
+        textEdits.set(uri, [...(textEdits.get(uri) ?? []), edit.textEdit])
+        continue
+      }
+      const { newResource, oldResource, options = {} } = edit
+      if (newResource && oldResource) {
+        await files.$rename(oldResource, newResource)
+      } else if (newResource) {
+        const content = options.contents ? VSBuffer.wrap(options.contents.buffer ?? options.contents) : undefined
+        await files.$writeFile(newResource, content ?? VSBuffer.fromString(''))
+      } else if (oldResource) {
+        await files.$delete(oldResource, { recursive: options.recursive })
+      }
+    }
+    for (const [uri, fileEdits] of textEdits) {
+      if (!(await editor.applyEdits(uri, fileEdits))) {
+        return false
+      }
+    }
+    return true
+  }
+
   return {
+    MainThreadBulkEdits: {
+      $tryApplyWorkspaceEdit: (dto: any) => applyWorkspaceEdit((dto.value ?? dto).edits),
+    },
+    MainThreadClipboard: {
+      $writeText: (text: string) => context.bridge('writeClipboard', text),
+    },
     MainThreadCommands: {
       async $executeCommand(id: string, args: any): Promise<unknown> {
         // Arguments with binary data arrive wrapped (SerializableObjectWithBuffers).
@@ -161,6 +205,9 @@ export const createHandlers = (context: HandlerContext): MainThreadHandlers => {
           await context.activateByEvent(`onCommand:${id}`)
         }
         if (!commands.has(id)) {
+          if (id === 'vscode.open' || id === '_workbench.open') {
+            return editor.show(actualArgs[0] as UriComponents, undefined)
+          }
           return log.fail(`command "${id}"`)
         }
         return context.executeContributedCommand(id, actualArgs)
@@ -169,6 +216,11 @@ export const createHandlers = (context: HandlerContext): MainThreadHandlers => {
       $getCommands: () => [...commands],
       $registerCommand: (id: string) => void commands.add(id),
       $unregisterCommand: (id: string) => void commands.delete(id),
+    },
+    MainThreadConfiguration: {
+      // Kept until Lvce Editor is closed. Its settings file is not changed.
+      $removeConfigurationOption: (_target: unknown, key: string) => context.updateSetting(key, undefined),
+      $updateConfigurationOption: (_target: unknown, key: string, value: unknown) => context.updateSetting(key, value),
     },
     MainThreadConsole: {
       $logExtensionHostMessage({ arguments: args, severity }: { severity: string; arguments: string }) {
@@ -190,6 +242,14 @@ export const createHandlers = (context: HandlerContext): MainThreadHandlers => {
       $unregisterTextContentProvider() {},
     },
     MainThreadDocuments: {
+      async $trySaveDocument(components: UriComponents): Promise<boolean> {
+        const uri = reviveUri(components)
+        if (!documents.get(uri)?.hasEditor) {
+          return false
+        }
+        await context.bridge('save')
+        return true
+      },
       async $tryOpenDocument(components: UriComponents): Promise<UriComponents> {
         const uri = reviveUri(components)
         if (!documents.get(uri)) {
@@ -240,7 +300,7 @@ export const createHandlers = (context: HandlerContext): MainThreadHandlers => {
       $setPerformanceMarks() {},
     },
     MainThreadFileSystem: {
-      ...createFileHandlers(services, log),
+      ...files,
       $ensureActivation: (scheme: string) => context.activateByEvent(`onFileSystem:${scheme}`),
     },
     MainThreadFileSystemEventService: {
@@ -287,6 +347,20 @@ export const createHandlers = (context: HandlerContext): MainThreadHandlers => {
     MainThreadOutputService: {
       $register: (label: string) => `${label}#${++outputChannelId}`,
     },
+    MainThreadQuickOpen: createQuickInputHandlers(context.bridge, context.quickInputHost),
+    MainThreadStatusBar: {
+      $disposeEntry: (id: string) => statusBar.remove(id),
+      $setEntry: (
+        id: string,
+        _statusId: string,
+        _extensionId: string | undefined,
+        name: string,
+        text: string,
+        tooltip: { readonly value: string } | string | undefined,
+        _hasTooltipProvider: boolean,
+        command: { readonly id: string } | undefined,
+      ) => statusBar.set(id, { command: command?.id, name, text, tooltip }),
+    },
     MainThreadStorage: {
       $initializeExtensionStorage: (shared: boolean, extensionId: string) =>
         services(
@@ -301,6 +375,22 @@ export const createHandlers = (context: HandlerContext): MainThreadHandlers => {
           extensionId,
           JSON.stringify(value),
         ),
+    },
+    MainThreadTextEditors: {
+      $tryApplyEdits(id: string, version: number, edits: readonly any[]): Promise<boolean> | boolean {
+        const uri = getEditorUri(id)
+        // As in VS Code: edits for an outdated text are refused.
+        return documents.get(uri)?.version === version && editor.applyEdits(uri, edits)
+      },
+      $tryInsertSnippet(id: string, version: number, template: string, ranges: readonly any[]) {
+        const uri = getEditorUri(id)
+        return documents.get(uri)?.version === version && editor.insertSnippet(uri, template, ranges)
+      },
+      $trySetSelections: (id: string, selections: readonly any[]) => editor.setSelections(getEditorUri(id), selections),
+      async $tryShowTextDocument(components: UriComponents, options: any): Promise<string | undefined> {
+        const uri = await editor.show(components, options?.selection)
+        return uri && getEditorId(uri)
+      },
     },
     MainThreadWindow: {
       $getInitialState: () => ({ isActive: true, isFocused: true }),

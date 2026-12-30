@@ -6,7 +6,7 @@ answers the calls that VS Code's workbench would answer.
 
 ```
 Lvce Editor's renderer worker
-  │  completions, hover, diagnostics, formatting (full text with each request)
+  │  language features and commands (full text with each request)
   ▼
 vscode-compat-bridge     isolated Lvce extension (web worker); no state
   │  rpc "web-worker-2"
@@ -37,6 +37,14 @@ npm run test:vscode-host          # the worker against a scripted host, with VS 
 npm run prepare-app:vscode-host   # .tmp/app-vscode-host (patched Lvce Editor)
 xvfb-run -a npm run e2e:vscode-host                             # filter: -- eslint
 .tmp/app-vscode-host/usr/lib/lvce/lvce --no-sandbox <folder>    # try it
+```
+
+One of the 52 extensions of `e2e/extensions`, in an app of its own and without network:
+
+```sh
+npm run build:vscode-host -- --code-only
+node scripts/prepareExtensionApp.ts charliermarsh.ruff          # .tmp/extension-apps/charliermarsh.ruff
+xvfb-run -a e2e/offline.sh node e2e/run.ts --extension=charliermarsh.ruff   # filter: add "unused"
 ```
 
 `--host=shim|vscode` of `scripts/prepareApp.ts` and `e2e/run.ts` selects the host (default:
@@ -141,6 +149,90 @@ test, but these things are missing:
   passed after 34 ms, because it saw the error of the CSS test before it.
 - There is no video, and logs and the profile (with `report.json`) are not kept.
 
+## One app per extension
+
+`e2e/extensions` has a suite of 10 to 20 tests for each of 52 popular extensions from Open VSX.
+Each one gets its own app with only this extension, and its own job in GitHub Actions, named
+after the extension. If a job fails, its artifact `extension-<id>` has the log, screenshot,
+page, compat worker report and video of each test.
+
+| Extension                               | Tests | Checked in the editor                                                                       |
+| --------------------------------------- | ----- | ------------------------------------------------------------------------------------------- |
+| `astral-sh.ty`                          | 12    | diagnostics, completions, hover, definitions, references, renaming                          |
+| `bmewburn.vscode-intelephense-client`   | 14    | completions, hover, diagnostics, formatting, definitions, references                        |
+| `Catppuccin.catppuccin-vsc`             | 12    | color themes                                                                                |
+| `charliermarsh.ruff`                    | 14    | diagnostics, formatting, quick fixes, commands                                              |
+| `christian-kohler.npm-intellisense`     | 12    | completions                                                                                 |
+| `cschlosser.doxdocgen`                  | 11    | completions                                                                                 |
+| `DotJoshJohnson.xml`                    | 11    | commands, formatting                                                                        |
+| `dracula-theme.theme-dracula`           | 12    | color themes                                                                                |
+| `dsznajder.es7-react-js-snippets`       | 13    | snippets                                                                                    |
+| `ecmel.vscode-html-css`                 | 11    | completions, definitions                                                                    |
+| `enkia.tokyo-night`                     | 12    | color themes                                                                                |
+| `EricSia.pythonsnippets3`               | 12    | snippets, completions                                                                       |
+| `formulahendry.auto-close-tag`          | 12    | commands                                                                                    |
+| `GitHub.github-vscode-theme`            | 18    | color themes                                                                                |
+| `hashicorp.terraform`                   | 12    | completions, hover, diagnostics, definitions, references                                    |
+| `hollowtree.vue-snippets`               | 12    | snippets, completions                                                                       |
+| `html-validate.vscode-html-validate`    | 12    | diagnostics                                                                                 |
+| `humao.rest-client`                     | 12    | completions, hover, diagnostics, definitions, references, snippets, status bar, commands    |
+| `James-Yu.latex-workshop`               | 10    | completions, commands, status bar                                                           |
+| `jdinhlife.gruvbox`                     | 12    | color themes                                                                                |
+| `JohnnyMorganz.luau-lsp`                | 12    | diagnostics, completions, hover, definitions, references, renaming                          |
+| `johnpapa.Angular2`                     | 12    | snippets, completions                                                                       |
+| `johnpapa.winteriscoming`               | 12    | color themes                                                                                |
+| `lonefy.vscode-JS-CSS-HTML-formatter`   | 13    | formatting, commands                                                                        |
+| `mechatroner.rainbow-csv`               | 10    | hover, status bar, commands                                                                 |
+| `meta.pyrefly`                          | 13    | diagnostics, completions, hover, definitions, references, renaming, quick fixes, status bar |
+| `myriad-dreamin.tinymist`               | 11    | diagnostics, completions, hover, definitions, references, renaming, status bar              |
+| `njpwerner.autodocstring`               | 11    | commands, completions                                                                       |
+| `octref.vetur`                          | 14    | completions, hover, diagnostics, formatting, definitions, references                        |
+| `onecentlin.laravel5-snippets`          | 12    | completions, snippets                                                                       |
+| `PKief.material-icon-theme`             | 13    | file icons                                                                                  |
+| `pranaygp.vscode-css-peek`              | 11    | definitions, hover                                                                          |
+| `Prisma.prisma`                         | 16    | completions, hover, diagnostics, formatting, definitions, references, renaming, quick fixes |
+| `rvben.rumdl`                           | 13    | diagnostics, formatting, quick fixes, status bar                                            |
+| `samuelcolvin.jinjahtml`                | 12    | snippets                                                                                    |
+| `sdras.night-owl`                       | 12    | color themes                                                                                |
+| `shardulm94.trailing-spaces`            | 12    | commands                                                                                    |
+| `stkb.rewrap`                           | 13    | commands                                                                                    |
+| `streetsidesoftware.code-spell-checker` | 10    | diagnostics                                                                                 |
+| `svelte.svelte-vscode`                  | 15    | hover, completions, diagnostics, formatting, definitions, references, renaming              |
+| `teabyii.ayu`                           | 12    | color themes                                                                                |
+| `timonwong.shellcheck`                  | 11    | diagnostics, quick fixes                                                                    |
+| `tombi-toml.tombi`                      | 13    | diagnostics, formatting, hover, completions, status bar                                     |
+| `Tyriar.sort-lines`                     | 14    | commands                                                                                    |
+| `vscode-icons-team.vscode-icons`        | 13    | file icons                                                                                  |
+| `wingrunr21.vscode-ruby`                | 12    | snippets, completions                                                                       |
+| `wmaurer.change-case`                   | 16    | commands                                                                                    |
+| `xabikos.JavaScriptSnippets`            | 14    | snippets                                                                                    |
+| `yzhang.markdown-all-in-one`            | 13    | commands, formatting, completions                                                           |
+| `zhuangtongfa.material-theme`           | 10    | color themes                                                                                |
+| `Zignd.html-css-class-completion`       | 13    | completions, status bar                                                                     |
+| `zxh404.vscode-proto3`                  | 11    | completions, definitions                                                                    |
+
+How it works:
+
+- A suite is data: the pinned extension, and tests such as
+  `completes('a.php', '<?php\nAuth::che‸', 'Auth::check', { result: … })`, where `‸` is the
+  cursor. `e2e/ExtensionCases.ts` runs them in Lvce Editor with keyboard and mouse. A new file
+  in `e2e/extensions` is enough for a new suite; the jobs come from the list of files.
+- `scripts/prepareExtensionApp.ts` generates the Lvce extension from the manifest: languages,
+  commands, color themes and file icon themes. Themes are converted, because Lvce Editor has
+  its own color names and token types.
+- **No network.** `e2e/offline.sh` runs the tests in a network namespace that has only the
+  loopback interface, so extensions cannot send telemetry or anything else. `e2e/run.ts`
+  refuses to run these tests if another interface exists. Downloads happen before that.
+- `e2e/probe/probe.sh <id>` runs the same tests against the extension host alone, without
+  Lvce Editor. This is faster while writing them, but only the e2e tests count.
+
+Not in the list, because they did not work or need something that is not there: Biome, Oxc,
+Stylelint (binaries or packages of the workspace), CMake, Terraform's formatter and clang-format
+(command line tools), XML by Red Hat (Java), basedpyright (Microsoft's Python extension), Lua by
+sumneko (changes its own installation), Astro (`typescript.tsdk`), UnoCSS, Beautify, SVG, MDX,
+shell-format and CSS custom properties (no results), Blade (Lvce Editor opens `.blade.php` as
+PHP), Peacock and Bookmarks (change only things that Lvce Editor cannot show).
+
 ## Called but not implemented
 
 From the reports of the e2e tests. The extensions work without them.
@@ -163,36 +255,53 @@ and counted separately.
 - If Lvce Editor's requests arrive in another order than they were made, the document goes back
   to the older text until the next request. Each result still belongs to the text of its request.
 - A closed file is noticed after up to one second. Only the active editor is visible to
-  extensions, without its real selection and scroll position.
-- Completions insert plain text. Snippet placeholders, `additionalTextEdits` (auto imports),
-  commands and resolved details are missing.
+  extensions, without its real scroll position. Its selection is read before a command or request.
+- Completions insert plain text. Snippets are inserted without their placeholders,
+  `additionalTextEdits` (auto imports), commands and resolved details are missing.
 - Lvce Editor shows notifications of extensions without buttons, so extensions see each message
   as dismissed.
-- Definitions, references, rename, code actions, semantic tokens and so on are registered and
-  counted, but not connected to Lvce Editor. Webviews, tasks, debugging, terminals, SCM and
-  tree views are not implemented.
+- Signature help is connected, but Lvce Editor has no key or menu entry for it, so it has no
+  test. Quick fixes that run a command instead of an edit are left out. Quick picks return one item,
+  also if several could be chosen.
+- Semantic tokens, inlay hints, code lenses, decorations (Error Lens, color previews) and so on are
+  registered and counted, but not shown. Webviews, tasks, debugging, terminals, SCM and tree views
+  are not implemented.
+- Color themes: Lvce Editor has one color per token type and no font styles. Product icon themes and
+  icon fonts are ignored.
+- Extensions can write to the clipboard, but Lvce Editor does not let them read it.
+- `.csv` files open in Lvce Editor's table, so extensions for them work only with other endings.
+- Lvce Editor sometimes counts the problems of a file but shows an empty list, until the view is
+  opened again. The tests do that.
+- Lvce Editor's own language of a file wins: `.html` is never `django-html`, and `.blade.php` is PHP.
 - File events come only from Lvce Editor's own file change event. Watchers for files outside of
   the workspace do not fire.
 - Extension settings are read once, when the host starts.
 - A host that crashes is not restarted. Requests then fail after 10 seconds each, until Lvce
   Editor is restarted.
-- Formatting assumes two spaces when the formatter has no configuration of its own.
+- Indentation is detected from the file. Without indented lines, it is two spaces.
 - Even Better TOML's schema support is off, for the same reason as in the shim.
 - Linux x64 only, as for the shim.
 
 ## What Lvce Editor would need
 
-No Lvce Editor code is patched for this host. The app gets only the changes that the shim's
-app has too: its own application name and the registered static files. For full support, the
-extension api would need:
+These bugs of Lvce Editor 0.130.8 are patched in the app (`scripts/Patches.ts`):
+
+- Quick fixes cannot be chosen with the mouse: the menu closes before the click arrives.
+- Completions are compared with the word before the cursor, not with the text that they replace.
+  `Auth::check` is hidden after `Auth::ch`.
+- That word is another one when completions open than while typing, so `random-float` is hidden.
+- Completions that only contain the typed letters can be listed before those that start with them.
+
+The other changes are the ones that the shim's app has too: its own application name and the
+registered static files. For full support, the extension api would need:
 
 1. Document events for open, incremental change, save and close, with versions and in one
    order with the provider requests. This would replace the text comparison and the polling.
 2. A way to publish diagnostics. The worker now calls `Editor.updateDiagnosticsAll`.
 3. A public way to connect a node process to another worker. The bridge uses the internal
    `Extensions.createNodeRpcMessagePort`.
-4. The active editor's selection and visible range, and events for them.
-5. Completion items with snippets, additional edits, `filterText` and resolve, and results
-   merged from several providers.
+4. Events for the active editor's selection and visible range.
+5. Completion items with snippet placeholders, additional edits, `filterText` and resolve, and
+   results merged from several providers.
 6. Notifications with buttons that return the user's choice.
 7. Providers for all languages. The manifest now lists each language.

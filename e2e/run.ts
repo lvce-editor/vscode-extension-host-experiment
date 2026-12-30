@@ -3,23 +3,30 @@
 // --host=vscode runs e2e/vscode-host against the app with VS Code's own extension
 // host (`npm run prepare-app:vscode-host`). It also keeps the log, a screenshot and
 // the compat worker's report of passing tests.
+// --extension=<id> runs the suite e2e/extensions/<id>.ts against the app of that VS Code
+// extension (scripts/prepareExtensionApp.ts). It must run without network: e2e/offline.sh.
 // With E2E_RECORD_VIDEO=1, each test is recorded to .tmp/e2e-videos together
 // with results.json and index.html (passing and failing tests alike).
 import { access, copyFile, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseHostKind, paths, root } from '../scripts/Config.ts'
+import { loadSuite } from '../scripts/extensionSuites.ts'
+import { getExtensionAppPath } from '../scripts/prepareExtensionApp.ts'
 import type { E2eTest } from './E2eTest.ts'
+import { createExtensionTests, getScreenshotName } from './ExtensionCases.ts'
 import { launch, type LaunchedApp } from './Launch.ts'
+import { assertOffline } from './Offline.ts'
 import { type E2eResult, renderIndex } from './VideoReport.ts'
 import { getReportPath } from './VscodeHost.ts'
 
 const args = process.argv.slice(2)
 const host = parseHostKind(args)
 const filter = args.find((arg) => !arg.startsWith('--')) || ''
-const isVscodeHost = host === 'vscode'
-const suffix = isVscodeHost ? '-vscode-host' : ''
-const appPath = isVscodeHost ? paths.vscodeHostApp : paths.app
+const extensionId = args.find((arg) => arg.startsWith('--extension='))?.slice('--extension='.length)
+const isVscodeHost = host === 'vscode' || extensionId !== undefined
+const suffix = extensionId ? `-extensions/${extensionId}` : isVscodeHost ? '-vscode-host' : ''
+const appPath = extensionId ? getExtensionAppPath(extensionId) : isVscodeHost ? paths.vscodeHostApp : paths.app
 const srcDir = join(root, 'e2e', isVscodeHost ? 'vscode-host' : 'src')
 const artifactsDir = join(root, '.tmp', `e2e-artifacts${suffix}`)
 const videosDir = join(root, '.tmp', `e2e-videos${suffix}`)
@@ -64,19 +71,44 @@ const withTimeout = async <T>(promise: Promise<T>, timeout: number, message: str
   }
 }
 
-const fileNames = (await readdir(srcDir))
-  .filter((fileName) => fileName.endsWith('.ts') && fileName.includes(filter))
-  .sort()
-await rm(artifactsDir, { force: true, recursive: true })
+interface NamedTest {
+  readonly baseName: string
+  readonly test: E2eTest
+}
+
+const loadTests = async (): Promise<readonly NamedTest[]> => {
+  if (extensionId) {
+    assertOffline()
+    return createExtensionTests(await loadSuite(extensionId))
+      .map((test, index) => ({ baseName: getScreenshotName(index, test.name), test }))
+      .filter(({ baseName, test }) => baseName.includes(filter) || test.name.includes(filter))
+  }
+  const fileNames = (await readdir(srcDir))
+    .filter((fileName) => fileName.endsWith('.ts') && fileName.includes(filter))
+    .sort()
+  return Promise.all(
+    fileNames.map(async (fileName) => {
+      const { test } = (await import(pathToFileURL(join(srcDir, fileName)).href)) as { test: E2eTest }
+      return { baseName: fileName.replace(/\.ts$/, ''), test }
+    }),
+  )
+}
+
+// --shard=1/3 runs every third test, starting with the first one.
+const [shard, shards] = (args.find((arg) => arg.startsWith('--shard='))?.slice('--shard='.length) ?? '1/1')
+  .split('/')
+  .map(Number)
+const tests = (await loadTests()).filter((_test, index) => index % shards === shard - 1)
+if (shards === 1) {
+  await rm(artifactsDir, { force: true, recursive: true })
+}
 if (recordVideo) {
   await rm(videosDir, { force: true, recursive: true })
   await mkdir(videosDir, { recursive: true })
 }
 let failed = 0
 const results: E2eResult[] = []
-for (const fileName of fileNames) {
-  const { test } = (await import(pathToFileURL(join(srcDir, fileName)).href)) as { test: E2eTest }
-  const baseName = fileName.replace(/\.ts$/, '')
+for (const { baseName, test } of tests) {
   const videoFile = recordVideo ? `${baseName}.webm` : undefined
   const start = performance.now()
   const videoOptions = videoFile ? { path: join(videosDir, videoFile) } : undefined
@@ -107,8 +139,8 @@ if (recordVideo && results.length > 0) {
   await writeFile(join(videosDir, 'results.json'), JSON.stringify(results, null, 2) + '\n')
   await writeFile(join(videosDir, 'index.html'), renderIndex(results))
 }
-console.info(`${fileNames.length - failed}/${fileNames.length} passed`)
-if (fileNames.length === 0) {
+console.info(`${tests.length - failed}/${tests.length} passed`)
+if (tests.length === 0) {
   console.error(`No e2e tests match "${filter}"`)
   process.exitCode = 1
 } else if (failed > 0) {

@@ -1,7 +1,20 @@
 // Language feature providers that extensions registered in the host.
 import { type DocumentFilter, scoreSelector, type SelectorDocument } from './Selector.ts'
 
-export type ProviderKind = 'completion' | 'hover' | 'formatting' | 'range-formatting' | 'other'
+export type ProviderKind =
+  | 'code-action'
+  | 'completion'
+  | 'definition'
+  | 'document-symbol'
+  | 'formatting'
+  | 'hover'
+  | 'implementation'
+  | 'other'
+  | 'range-formatting'
+  | 'reference'
+  | 'rename'
+  | 'signature-help'
+  | 'type-definition'
 
 export interface Provider {
   readonly handle: number

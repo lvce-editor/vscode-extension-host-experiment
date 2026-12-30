@@ -15,7 +15,7 @@ const createHost = (calls: Call[]) => {
             calls.push([String(method), ...args]),
       },
     )
-  return { documents: record(), documentsAndEditors: record(), editorTabs: record() }
+  return { documents: record(), documentsAndEditors: record(), editors: record(), editorTabs: record() }
 }
 
 const setup = () => {

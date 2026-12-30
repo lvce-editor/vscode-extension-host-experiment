@@ -2,6 +2,7 @@
 // dist/compat-extension:
 //   extension.json, package.json
 //   dist/bridgeMain.js          (Lvce extension host worker side)
+//   dist/bridgeConfig.js        (what it registers, generated from the VS Code extensions)
 //   dist/compatWorkerMain.js    (web worker with the MainThread* side)
 //   node/launcherMain.js        (utility process: starts the unmodified host)
 //   node/extensionHostProcess.js, LICENSE.txt, ThirdPartyNotices.txt
@@ -11,7 +12,9 @@
 import { build, type Plugin } from 'esbuild'
 import { cp, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { createBaseContributions, renderConfig } from '../packages/vscode-compat-bridge/src/Config.ts'
 import { createManifest } from '../packages/vscode-compat-bridge/src/Manifest.ts'
+import { readExtensions } from '../packages/vscode-ext-host/src/Extensions.ts'
 import { buildVscodeHost } from '../packages/vscode-ext-host/scripts/buildVscodeHost.ts'
 import { compatExtensionId, paths, root, vscode, vscodeHostExtensions } from './Config.ts'
 import { downloadVscodeExtensions } from './downloadVscodeExtensions.ts'
@@ -39,7 +42,7 @@ const buildBrowser = async (entryPoint: string, outfile: string): Promise<void> 
     ...common,
     entryPoints: [join(root, entryPoint)],
     // Lazily imported Node and Electron transports of the rpc packages.
-    external: ['node:*', 'electron', 'ws'],
+    external: ['node:*', 'electron', 'ws', './bridgeConfig.js'],
     outfile,
     platform: 'browser',
     plugins: [usePrebuiltProtocol],
@@ -78,7 +81,6 @@ export const buildCode = async (): Promise<void> => {
       await cp(join(paths.vscodeExtHost, file), join(out, 'node', file))
     }
   }
-  await writeFile(join(out, 'extension.json'), `${JSON.stringify(createManifest(compatExtensionId), null, 2)}\n`)
   await writeFile(
     join(out, 'package.json'),
     `${JSON.stringify({ name: 'vscode-compat', private: true, type: 'module' }, null, 2)}\n`,
@@ -93,9 +95,16 @@ export const buildVscodeHostExtension = async (): Promise<void> => {
   await downloadVscodeExtensions(vscodeHostExtensions, extensions)
   // Local test extensions of this host.
   await cp(join(root, 'test/fixtures/vscode-host-extensions'), extensions, { recursive: true })
+  const contributions = createBaseContributions((await readExtensions(extensions)).map(({ manifest }) => manifest))
+  await writeFile(join(out, 'dist/bridgeConfig.js'), renderConfig(contributions.config))
+  await writeFile(
+    join(out, 'extension.json'),
+    `${JSON.stringify(createManifest(compatExtensionId, contributions), null, 2)}\n`,
+  )
   console.info(`[build:vscode-host] ${out}`)
 }
 
+// The apps of e2e/extensions only need the code (scripts/prepareExtensionApp.ts).
 if (import.meta.main) {
-  await buildVscodeHostExtension()
+  await (process.argv.includes('--code-only') ? buildCode() : buildVscodeHostExtension())
 }

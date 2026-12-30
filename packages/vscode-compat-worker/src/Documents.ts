@@ -5,6 +5,7 @@
 // Ordering: every method that changes documents is synchronous. It updates the
 // state and posts the message to the host before it returns, so a provider request
 // that is sent afterwards can never overtake the change it depends on.
+import { detectIndentation } from './Indentation.ts'
 import type { Methods, UriComponents } from '../../vscode-ext-host/protocol/index.js'
 import { createTextModel, getTextChange, type TextModel } from './TextModel.ts'
 
@@ -25,9 +26,18 @@ export interface OpenDocument {
   readonly hasEditor: boolean
 }
 
+// VS Code's ISelection: one-based, from where the selection started to where the cursor is.
+export interface HostSelection {
+  readonly positionColumn: number
+  readonly positionLineNumber: number
+  readonly selectionStartColumn: number
+  readonly selectionStartLineNumber: number
+}
+
 export interface HostDocuments {
   readonly documentsAndEditors: Methods
   readonly documents: Methods
+  readonly editors: Methods
   readonly editorTabs: Methods
 }
 
@@ -39,7 +49,15 @@ interface Options {
 // TabInputKind.TextInput
 const textInput = 1
 
-const getEditorId = (uri: string): string => `lvce-editor:${uri}`
+const editorIdPrefix = 'lvce-editor:'
+
+export const getEditorId = (uri: string): string => `${editorIdPrefix}${uri}`
+
+export const getEditorUri = (editorId: string): string => editorId.slice(editorIdPrefix.length)
+
+const startOfDocument: readonly HostSelection[] = [
+  { positionColumn: 1, positionLineNumber: 1, selectionStartColumn: 1, selectionStartLineNumber: 1 },
+]
 
 const getLabel = (uri: string): string => decodeURIComponent(uri.slice(uri.lastIndexOf('/') + 1))
 
@@ -47,6 +65,7 @@ export class Documents {
   readonly #open = new Map<string, OpenDocument>()
   readonly #host: HostDocuments
   readonly #parseUri: (uri: string) => UriComponents
+  readonly #selections = new Map<string, readonly HostSelection[]>()
   #active: string | undefined
 
   constructor({ host, parseUri }: Options) {
@@ -134,6 +153,35 @@ export class Documents {
     }
   }
 
+  get activeUri(): string | undefined {
+    return this.#active
+  }
+
+  // Lvce Editor does not report cursor moves, so this is called before a command or a request.
+  setSelections(uri: string, selections: readonly HostSelection[]): void {
+    if (selections.length === 0 || JSON.stringify(this.#selections.get(uri)) === JSON.stringify(selections)) {
+      return
+    }
+    this.#selections.set(uri, selections)
+    if (this.#active === uri) {
+      this.#host.editors.$acceptEditorPropertiesChanged(getEditorId(uri), {
+        options: null,
+        selections: { selections, source: undefined },
+        visibleRanges: null,
+      })
+    }
+  }
+
+  // An extension changed a file that has no editor.
+  updateInBackground(uri: string, text: string): void {
+    const document = this.#open.get(uri)
+    if (document && !document.hasEditor) {
+      const { languageId } = document
+      this.close(uri)
+      this.openInBackground({ languageId, text, uri })
+    }
+  }
+
   // Lvce Editor wrote the file.
   save(uri: string): void {
     const document = this.#open.get(uri)
@@ -150,6 +198,7 @@ export class Documents {
       return
     }
     this.#open.delete(uri)
+    this.#selections.delete(uri)
     const wasActive = this.#active === uri
     if (wasActive) {
       this.#active = undefined
@@ -208,6 +257,7 @@ export class Documents {
     if (isNew || previous !== uri) {
       this.sendTabs()
     }
+    const indentation = detectIndentation(this.#open.get(uri)!.model.lines)
     const start = { endColumn: 1, endLineNumber: 1, startColumn: 1, startLineNumber: 1 }
     this.#host.documentsAndEditors.$acceptDocumentsAndEditorsDelta({
       ...(addedDocuments.length > 0 && { addedDocuments }),
@@ -219,15 +269,13 @@ export class Documents {
           id: getEditorId(uri),
           options: {
             cursorStyle: 1,
-            indentSize: 2,
-            insertSpaces: true,
+            indentSize: indentation.tabSize,
+            insertSpaces: indentation.insertSpaces,
             lineNumbers: 1,
-            originalIndentSize: 2,
-            tabSize: 2,
+            originalIndentSize: indentation.tabSize,
+            tabSize: indentation.tabSize,
           },
-          selections: [
-            { positionColumn: 1, positionLineNumber: 1, selectionStartColumn: 1, selectionStartLineNumber: 1 },
-          ],
+          selections: this.#selections.get(uri) ?? startOfDocument,
           visibleRanges: [start],
         },
       ],

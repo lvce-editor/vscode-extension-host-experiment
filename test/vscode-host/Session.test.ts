@@ -39,6 +39,7 @@ const setup = async (context: TestContext, overrides: Record<string, Methods> = 
   hostProtocol.send(createMessageOfType(MessageType.Ready))
 
   const creating = Session.create({
+    bridge: async () => undefined,
     hostPort: port1 as any,
     notifyDiagnosticsChanged: (uri) => notified.push(uri),
     services: async (method, ...args) => {
@@ -100,11 +101,12 @@ test('gives the host its extensions and workspace, and the tab list before any r
   assert.equal(initData.workspace.name, 'workspace')
   await session.activateByEvent('onLanguage:css')
   const methods = calls.map(([method]) => method)
-  assert.deepEqual(methods.slice(0, 5), [
+  assert.deepEqual(methods.slice(0, 6), [
     '$initializeTelemetryLevel',
     '$initializeConfiguration',
     '$initializeWorkspace',
     '$acceptLanguageIds',
+    '$setWordDefinitions',
     '$acceptEditorTabModel',
   ])
   assert.equal(methods.at(-1), '$activateByEvent')

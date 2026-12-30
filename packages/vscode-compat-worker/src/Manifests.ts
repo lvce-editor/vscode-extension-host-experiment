@@ -1,10 +1,8 @@
 // Turns the manifests of installed extensions into what the host needs at startup.
 import type { UriComponents } from '../../vscode-ext-host/protocol/index.js'
+import type { InstalledExtension } from '../../vscode-ext-host/src/Extensions.ts'
 
-export interface InstalledExtension {
-  readonly path: string
-  readonly manifest: Record<string, any>
-}
+export type { ContributedSnippet, InstalledExtension } from '../../vscode-ext-host/src/Extensions.ts'
 
 export const getExtensionId = (manifest: Record<string, any>): string => `${manifest.publisher}.${manifest.name}`
 

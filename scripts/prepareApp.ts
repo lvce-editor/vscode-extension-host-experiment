@@ -10,13 +10,12 @@ import {
   applicationName,
   bridgeExtensionId,
   compatExtensionId,
-  getLvceDownloadUrl,
   type HostKind,
   lvce,
   parseHostKind,
   paths,
 } from './Config.ts'
-import { download } from './Download.ts'
+import { downloadLvce } from './downloadLvce.ts'
 import { applyPatches, createPatches, registerStaticFiles } from './Patches.ts'
 
 interface HostApp {
@@ -28,6 +27,14 @@ interface HostApp {
   // extensions are read from disk and need no registration.
   readonly staticFiles: readonly string[]
 }
+
+export const compatStaticFiles = [
+  'extension.json',
+  'package.json',
+  'dist/bridgeMain.js',
+  'dist/bridgeConfig.js',
+  'dist/compatWorkerMain.js',
+]
 
 const hostApps: Readonly<Record<HostKind, HostApp>> = {
   shim: {
@@ -42,7 +49,7 @@ const hostApps: Readonly<Record<HostKind, HostApp>> = {
     build: 'npm run build:vscode-host',
     extensionDist: paths.compatExtensionDist,
     extensionId: compatExtensionId,
-    staticFiles: ['extension.json', 'package.json', 'dist/bridgeMain.js', 'dist/compatWorkerMain.js'],
+    staticFiles: compatStaticFiles,
   },
 }
 
@@ -61,30 +68,54 @@ const getStaticDirectory = async (appRoot: string): Promise<string> => {
   return join(appRoot, 'static', candidates[0].name)
 }
 
+// Unpacks and patches the app.
+export const unpackApp = async (appPath: string): Promise<void> => {
+  const debPath = await downloadLvce()
+  await rm(appPath, { force: true, recursive: true })
+  await mkdir(appPath, { recursive: true })
+  execFileSync('dpkg-deb', ['-x', debPath, appPath], { stdio: 'inherit' })
+  const appRoot = getAppRoot(appPath)
+  const commit = basename(await getStaticDirectory(appRoot))
+  const results = await applyPatches(appRoot, createPatches(applicationName, commit))
+  for (const result of results) {
+    console.info(`[prepare-app] patched ${result.name}: ${result.files.join(', ')}`)
+  }
+  await writeFile(join(appPath, 'lvce-version.txt'), `${lvce.version}\n`)
+}
+
+export const getExtensionPath = async (appPath: string, extensionId: string): Promise<string> => {
+  return join(await getStaticDirectory(getAppRoot(appPath)), 'extensions', extensionId)
+}
+
+export const registerExtensionFiles = async (
+  appPath: string,
+  extensionId: string,
+  staticFiles: readonly string[],
+): Promise<void> => {
+  const appRoot = getAppRoot(appPath)
+  const configPath = join(appRoot, 'config.json')
+  const config = JSON.parse(await readFile(configPath, 'utf8'))
+  const patchedConfig = registerStaticFiles(
+    config,
+    basename(await getStaticDirectory(appRoot)),
+    extensionId,
+    staticFiles,
+  )
+  // The file can be a hard link to the one of another app, so it must not be changed in place.
+  await rm(configPath)
+  await writeFile(configPath, JSON.stringify(patchedConfig))
+  console.info(`[prepare-app] registered ${staticFiles.length} static files in config.json`)
+}
+
 export const prepareApp = async (host: HostKind = 'shim'): Promise<string> => {
   const { appPath, build, extensionDist, extensionId, staticFiles } = hostApps[host]
   if (!existsSync(join(extensionDist, 'extension.json'))) {
     throw new Error(`${extensionDist} is missing, run \`${build}\` first`)
   }
-  const debPath = join(paths.cache, lvce.assetName)
-  await download(getLvceDownloadUrl(), debPath, lvce.sha256)
-  await rm(appPath, { force: true, recursive: true })
-  await mkdir(appPath, { recursive: true })
-  execFileSync('dpkg-deb', ['-x', debPath, appPath], { stdio: 'inherit' })
-  const appRoot = getAppRoot(appPath)
-  const results = await applyPatches(appRoot, createPatches(applicationName))
-  for (const result of results) {
-    console.info(`[prepare-app] patched ${result.name}: ${result.files.join(', ')}`)
-  }
-  const staticDirectory = await getStaticDirectory(appRoot)
-  const target = join(staticDirectory, 'extensions', extensionId)
+  await unpackApp(appPath)
+  const target = await getExtensionPath(appPath, extensionId)
   await cp(extensionDist, target, { recursive: true })
-  const configPath = join(appRoot, 'config.json')
-  const config = JSON.parse(await readFile(configPath, 'utf8'))
-  const patchedConfig = registerStaticFiles(config, basename(staticDirectory), extensionId, staticFiles)
-  await writeFile(configPath, JSON.stringify(patchedConfig))
-  console.info(`[prepare-app] registered ${staticFiles.length} static files in config.json`)
-  await writeFile(join(appPath, 'lvce-version.txt'), `${lvce.version}\n`)
+  await registerExtensionFiles(appPath, extensionId, staticFiles)
   console.info(`[prepare-app] installed ${extensionId} into ${target}`)
   console.info(`[prepare-app] executable: ${getExecutablePath(appPath)}`)
   return getExecutablePath(appPath)

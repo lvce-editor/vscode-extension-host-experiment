@@ -1,0 +1,105 @@
+import { type ExtensionSuite, runs } from '../ExtensionSuite.ts'
+
+const settings = { 'rewrap.wrappingColumn': 14 }
+
+export const suite: ExtensionSuite = {
+  id: 'stkb.rewrap',
+  version: '1.16.3',
+  sha256: '58778b4cdf7dda5b44670d96ec1dec26b1df005b0e18cab79655780b48572cd0',
+  tests: [
+    runs(
+      'wraps Markdown',
+      'Rewrap Comment / Text',
+      'text.md',
+      'one two three four five‸\n',
+      'one two three\nfour five\n',
+      { settings },
+    ),
+    runs(
+      'wraps plain text',
+      'Rewrap Comment / Text',
+      'text.txt',
+      'one two three four five‸\n',
+      'one two three\nfour five\n',
+      { settings },
+    ),
+    runs('joins short lines', 'Rewrap Comment / Text', 'join.md', 'one‸\ntwo\nthree\n', 'one two three\n', {
+      settings,
+    }),
+    runs(
+      'wraps line comments in JavaScript',
+      'Rewrap Comment / Text',
+      'line.js',
+      '// one two three four‸\nlet a\n',
+      '// one two\n// three four\nlet a\n',
+      { settings },
+    ),
+    runs(
+      'wraps block comments in JavaScript',
+      'Rewrap Comment / Text',
+      'block.js',
+      '/* one two three four‸ */\nlet a\n',
+      '/* one two\nthree four */\nlet a\n',
+      { settings },
+    ),
+    runs(
+      'wraps comments in Python',
+      'Rewrap Comment / Text',
+      'comment.py',
+      '# one two three four five‸\nx = 1\n',
+      '# one two\n# three four\n# five\nx = 1\n',
+      { settings },
+    ),
+    runs(
+      'wraps comments in shell scripts',
+      'Rewrap Comment / Text',
+      'comment.sh',
+      '# one two three four five‸\nls\n',
+      '# one two\n# three four\n# five\nls\n',
+      { settings },
+    ),
+    runs(
+      'wraps comments in CSS',
+      'Rewrap Comment / Text',
+      'comment.css',
+      '/* one two three four‸ */\na {\n}\n',
+      '/* one two\nthree four */\na {\n}\n',
+      { settings },
+    ),
+    runs(
+      'wraps list items in Markdown',
+      'Rewrap Comment / Text',
+      'list.md',
+      '- one two three four‸\n',
+      '- one two\n  three four\n',
+      { settings },
+    ),
+    runs(
+      'wraps quotes in Markdown',
+      'Rewrap Comment / Text',
+      'quote.md',
+      '> one two three four‸\n',
+      '> one two\n> three four\n',
+      { settings },
+    ),
+    runs(
+      'leaves other paragraphs alone',
+      'Rewrap Comment / Text',
+      'other.md',
+      'one two three four‸\n\none two three four\n',
+      'one two three\nfour\n\none two three four\n',
+      { settings },
+    ),
+    runs('leaves code alone', 'Rewrap Comment / Text', 'code.js', 'let abc = 1 + 2 + 3‸\n', 'let abc = 1 + 2 + 3\n', {
+      settings,
+    }),
+    runs(
+      'asks for a column',
+      'Rewrap/Unwrap Text At Column...',
+      'column.md',
+      'one two three four‸\n',
+      'one two\nthree four\n',
+      { answers: ['10'] },
+    ),
+  ],
+}

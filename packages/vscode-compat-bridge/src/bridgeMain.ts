@@ -7,15 +7,24 @@ import {
   executeCommand,
   getPreference,
   getWorkspaceFolder,
+  registerCodeActionsProvider,
+  registerCommand,
   registerCompletionProvider,
+  registerDefinitionProvider,
   registerDiagnosticProvider,
+  registerDocumentSymbolProvider,
   registerFileChangeHandler,
   registerFormattingProvider,
   registerHoverProvider,
-  showNotification,
+  registerImplementationProvider,
+  registerReferenceProvider,
+  registerRenameProvider,
+  registerSignatureHelpProvider,
+  registerTypeDefinitionProvider,
 } from '@lvce-editor/api'
 import { ExtensionManagementWorker } from '@lvce-editor/rpc-registry'
-import { completionLanguages, diagnosticLanguages, hoverLanguages } from './Languages.ts'
+import { config } from './bridgeConfig.js'
+import { getActiveEditor, lvceEditorCommands } from './LvceEditor.ts'
 import { providerPrefix } from './Manifest.ts'
 
 interface Rpc {
@@ -42,25 +51,9 @@ const toPath = (uriOrPath: string): string => {
   return uriOrPath.startsWith('file://') ? decodeURIComponent(new URL(uriOrPath).pathname) : uriOrPath
 }
 
-let refreshTimer: ReturnType<typeof setTimeout> | undefined
-
-const commandMap = {
-  // Lvce Editor only asks for diagnostics after changes, but extensions publish them at any time.
-  'VscodeCompatBridge.refreshDiagnostics'(): void {
-    refreshTimer ??= setTimeout(() => {
-      refreshTimer = undefined
-      executeCommand('Editor.updateDiagnosticsAll').catch((error) => {
-        console.error(`[vscode-compat] failed to refresh diagnostics: ${error}`)
-      })
-    }, 50)
-  },
-  'VscodeCompatBridge.showMessage'(type: 'error' | 'info' | 'warning', message: string): void {
-    console.info(`[vscode-compat] message (${type}): ${message}`)
-    showNotification(type, message).catch((error) => {
-      console.error(`[vscode-compat] failed to show a message: ${error}`)
-    })
-  },
-}
+const commandMap = Object.fromEntries(
+  Object.entries(lvceEditorCommands).map(([name, fn]) => [`VscodeCompatBridge.${name}`, fn]),
+)
 
 // Lvce Editor does not tell extensions that an editor was closed, so this asks for the
 // open ones. Files of requests that arrive in the meantime count as open: they can be
@@ -98,12 +91,17 @@ const start = async (): Promise<Rpc> => {
     workspaceFolder: toPath(workspaceFolder || ''),
   })
   void watchOpenEditors(worker)
+  if (config.startup) {
+    worker.invoke('VscodeCompat.startup').catch((error) => {
+      console.error(`[vscode-compat] startup failed: ${error}`)
+    })
+  }
   return worker
 }
 
 let workerPromise: Promise<Rpc> | undefined
 
-const invoke = async (method: string, ...params: readonly unknown[]): Promise<any> => {
+const connect = (): Promise<Rpc> => {
   if (!workerPromise) {
     workerPromise = start()
     workerPromise.catch((error) => {
@@ -111,7 +109,11 @@ const invoke = async (method: string, ...params: readonly unknown[]): Promise<an
       workerPromise = undefined
     })
   }
-  const worker = await workerPromise
+  return workerPromise
+}
+
+const invoke = async (method: string, ...params: readonly unknown[]): Promise<any> => {
+  const worker = await connect()
   return worker.invoke(method, ...params)
 }
 
@@ -122,6 +124,27 @@ const request = (method: string, document: TextDocument, ...params: readonly unk
 
 const getId = (method: string, languageId: string): string => `${providerPrefix}.${method}.${languageId}`
 
+const registerNavigation = (languageId: string): void => {
+  const create = (method: string, name = method) => ({
+    id: getId(method, languageId),
+    languageId,
+    [name]: ({ text, uri }: TextDocument, ...params: readonly unknown[]) =>
+      request(`VscodeCompat.${method}`, { languageId, text, uri }, ...params),
+  })
+  registerCodeActionsProvider(create('provideCodeActions'))
+  registerDefinitionProvider(create('provideDefinition'))
+  registerDocumentSymbolProvider(create('provideDocumentSymbols') as any)
+  registerImplementationProvider(create('provideImplementations'))
+  registerReferenceProvider(create('provideReferences'))
+  registerRenameProvider({
+    ...create('provideRename'),
+    ...create('prepareRename'),
+    id: getId('provideRename', languageId),
+  })
+  registerSignatureHelpProvider(create('provideSignatureHelp') as any)
+  registerTypeDefinitionProvider(create('provideTypeDefinition'))
+}
+
 let isActivated = false
 
 export const activate = async (): Promise<void> => {
@@ -130,7 +153,7 @@ export const activate = async (): Promise<void> => {
   }
   isActivated = true
   await activateExtensionApi()
-  for (const languageId of completionLanguages) {
+  for (const languageId of config.completionLanguages) {
     registerCompletionProvider({
       id: getId('provideCompletions', languageId),
       languageId,
@@ -144,7 +167,7 @@ export const activate = async (): Promise<void> => {
       languageId,
     } as any)
   }
-  for (const languageId of diagnosticLanguages) {
+  for (const languageId of config.diagnosticLanguages) {
     registerDiagnosticProvider({
       id: getId('provideDiagnostics', languageId),
       languageId,
@@ -152,7 +175,7 @@ export const activate = async (): Promise<void> => {
         request('VscodeCompat.provideDiagnostics', { languageId, text, uri }),
     })
   }
-  for (const languageId of hoverLanguages) {
+  for (const languageId of config.hoverLanguages) {
     registerHoverProvider({
       id: getId('provideHover', languageId),
       languageId,
@@ -160,10 +183,22 @@ export const activate = async (): Promise<void> => {
         request('VscodeCompat.provideHover', { languageId, text, uri }, offset),
     })
   }
+  for (const languageId of config.navigationLanguages) {
+    registerNavigation(languageId)
+  }
+  for (const { id } of config.commands) {
+    registerCommand({
+      execute: async () => invoke('VscodeCompat.executeCommand', id, await getActiveEditor()),
+      id,
+    })
+  }
   registerFileChangeHandler((changes) => {
     // Nothing to report before the first request has started the host.
     return workerPromise && invoke('VscodeCompat.handleFileChanges', changes)
   })
+  if (config.startup) {
+    void connect()
+  }
 }
 
 await activate()

@@ -12,7 +12,8 @@ There are two hosts:
 - **Shim** (default): a hand-written `vscode` module, described in this document.
 - **VS Code's own extension host**, unmodified, with a web worker that answers its calls.
   See [packages/README.md](packages/README.md) for its architecture, tested extensions and
-  gaps. `--host=vscode` selects it (`npm run prepare-app:vscode-host`, `npm run e2e:vscode-host`).
+  gaps. 52 popular extensions have 10 to 20 e2e tests each with it, one GitHub Actions job per
+  extension, without network. `--host=vscode` selects it (`npm run prepare-app:vscode-host`, `npm run e2e:vscode-host`).
 
 ## Result
 

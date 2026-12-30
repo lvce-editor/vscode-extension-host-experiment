@@ -3,8 +3,18 @@
 import { ExtHostContext, MainContext, type Methods, RPCProtocol, URI } from '../../vscode-ext-host/protocol/index.js'
 import { CallLog } from './CallLog.ts'
 import { createConfiguration } from './Configuration.ts'
-import { compareItems, type SuggestResult, toLvceCompletionItem, toLvceDiagnostic, toLvceEdits } from './Convert.ts'
+import {
+  compareItems,
+  decodeEntities,
+  type SuggestResult,
+  toLvceCompletionItem,
+  toLvceDiagnostic,
+  toLvceEdits,
+  toLvceSignatureHelp,
+  toLvceSymbol,
+} from './Convert.ts'
 import { Documents, type LvceTextDocument, type OpenDocument } from './Documents.ts'
+import { type ActiveEditor, Editor, collapseBlock, toEditorLocation, toOffsetEdits, toSelection } from './Editor.ts'
 import { createHandlers, type Invoke } from './Handlers.ts'
 import { type ConnectionPort, createProtocol, performHandshake } from './HostConnection.ts'
 import { registerMainThread } from './MainThread.ts'
@@ -15,11 +25,15 @@ import {
   getLanguageIds,
   type InstalledExtension,
 } from './Manifests.ts'
+import { detectIndentation } from './Indentation.ts'
 import { Markers } from './Markers.ts'
 import { type Provider, type ProviderKind, Providers } from './Providers.ts'
-import { mapOffset, positionAt, type TextModel } from './TextModel.ts'
+import { getSnippetCompletions, getSnippets } from './Snippets.ts'
+import { createTextModel, mapOffset, positionAt, type Range, type TextModel } from './TextModel.ts'
 
 export interface SessionOptions {
+  // Functions of the bridge that need Lvce Editor, such as its quick pick.
+  readonly bridge: Invoke
   readonly hostPort: ConnectionPort
   readonly services: Invoke
   readonly settings: Readonly<Record<string, unknown>>
@@ -50,6 +64,8 @@ const withTimeout = async <T>(promise: Promise<T>, timeout: number, message: str
 }
 
 // Lvce Editor passes file uris or absolute paths, depending on the caller.
+const languageAliases: Readonly<Record<string, string>> = { jsx: 'javascriptreact' }
+
 const normalizeUri = (uri: string): string => (uri.startsWith('/') ? URI.file(uri) : URI.parse(uri)).toString()
 
 export class Session {
@@ -64,13 +80,18 @@ export class Session {
   readonly #settled = new Set<string>()
   readonly #pendingDiagnostics = new Map<string, number>()
   readonly #documents: Documents
+  readonly #editor: Editor
+  // The form in which Lvce Editor sent the uri of a document. Its answers must use the same.
+  readonly #editorUris = new Map<string, string>()
   readonly #hostProxies: Readonly<Record<string, Methods>>
   #extensions: readonly InstalledExtension[] = []
   #reportTimer: ReturnType<typeof setTimeout> | undefined
+  #settings: Readonly<Record<string, unknown>>
 
   private constructor(options: SessionOptions, rpc: RPCProtocol, extensions: readonly InstalledExtension[]) {
     this.#options = options
     this.#extensions = extensions
+    this.#settings = options.settings
     this.#hostProxies = Object.fromEntries(
       Object.entries(ExtHostContext).map(([name, identifier]) => [name, rpc.getProxy(identifier)]),
     )
@@ -78,13 +99,25 @@ export class Session {
       host: {
         documents: this.#hostProxies.ExtHostDocuments,
         documentsAndEditors: this.#hostProxies.ExtHostDocumentsAndEditors,
+        editors: this.#hostProxies.ExtHostEditors,
         editorTabs: this.#hostProxies.ExtHostEditorTabs,
       },
       parseUri: (uri) => URI.parse(uri),
     })
+    this.#editor = new Editor({
+      documents: this.#documents,
+      editor: options.bridge,
+      extensions,
+      getLanguageId: (path) => getLanguageId(extensions, path),
+      services: options.services,
+      toEditorUri: (uri) => this.#toEditorUri(uri),
+      workspaceFolder: options.workspaceFolder,
+    })
     const handlers = createHandlers({
       activateByEvent: (event) => this.activateByEvent(event),
+      bridge: options.bridge,
       documents: this.#documents,
+      editor: this.#editor,
       errors: this.#errors,
       executeContributedCommand: (id, args) =>
         this.#hostProxies.ExtHostCommands.$executeContributedCommand(id, ...args),
@@ -97,8 +130,10 @@ export class Session {
         this.scheduleReport()
       },
       providers: this.#providers,
+      quickInputHost: this.#hostProxies.ExtHostQuickOpen,
       services: options.services,
       showMessage: options.showMessage,
+      updateSetting: (key, value) => this.#updateSetting(key, value),
       workspaceFolder: options.workspaceFolder,
     })
     registerMainThread(rpc, MainContext, handlers, this.#log)
@@ -168,9 +203,30 @@ export class Session {
       true,
     )
     host.ExtHostLanguages.$acceptLanguageIds(getLanguageIds(this.#extensions))
+    host.ExtHostLanguageFeatures.$setWordDefinitions(
+      this.#extensions.flatMap(({ wordDefinitions = [] }) => wordDefinitions),
+    )
     // Extensions wait for the first tab list, even if it is empty.
     this.#documents.sendTabs()
     this.scheduleReport()
+  }
+
+  #updateSetting(key: string, value: unknown): void {
+    this.#settings = { ...this.#settings, [key]: value }
+    const manifests = this.#extensions.map(({ manifest }) => manifest)
+    this.#hostProxies.ExtHostConfiguration.$acceptConfigurationChanged(createConfiguration(manifests, this.#settings), {
+      keys: [key],
+      overrides: [],
+    })
+  }
+
+  #toEditorUri(uri: string): string {
+    const known = this.#editorUris.get(uri)
+    if (known) {
+      return known
+    }
+    const usesPaths = [...this.#editorUris.values()].some((editorUri) => editorUri.startsWith('/'))
+    return usesPaths ? URI.parse(uri).fsPath : uri
   }
 
   activateByEvent(event: string): Promise<void> {
@@ -200,7 +256,8 @@ export class Session {
           this.#errors.push(`onStartupFinished: ${error?.message || error}`)
         }),
       ])
-      if (kinds.length > 0) {
+      // Extensions without code, for example with snippets only, never register one.
+      if (kinds.length > 0 && this.#extensions.some(({ manifest }) => manifest.main || manifest.browser)) {
         await this.#providers.waitFor(kinds, document)
       }
       this.#settled.add(key)
@@ -223,7 +280,10 @@ export class Session {
   }
 
   #sync(textDocument: LvceTextDocument): OpenDocument {
-    return this.#documents.sync({ ...textDocument, uri: normalizeUri(textDocument.uri) })
+    const uri = normalizeUri(textDocument.uri)
+    this.#editorUris.set(uri, textDocument.uri)
+    const languageId = languageAliases[textDocument.languageId] ?? textDocument.languageId
+    return this.#documents.sync({ ...textDocument, languageId, uri })
   }
 
   // Runs a request at a position of the text it was made for. If the user typed
@@ -241,7 +301,11 @@ export class Session {
       await preparation
     }
     const document = this.#documents.get(requested.uri) ?? requested
-    const position = positionAt(document.model, mapOffset(requested.model, document.model, offset))
+    const currentOffset = mapOffset(requested.model, document.model, offset)
+    const position = positionAt(document.model, currentOffset)
+    if (kind !== 'hover') {
+      this.#documents.setSelections(document.uri, [toSelection(document.model, currentOffset)])
+    }
     try {
       return await run(document, position)
     } finally {
@@ -251,6 +315,12 @@ export class Session {
 
   provideCompletions(textDocument: LvceTextDocument, offset: number) {
     return this.#atPosition(textDocument, offset, 'completion', async (document, position) => {
+      const snippets = getSnippetCompletions(
+        getSnippets(this.#extensions, document.languageId),
+        document,
+        position,
+        this.#options.workspaceFolder,
+      )
       const previousCharacter = document.model.lines[position.lineNumber - 1][position.column - 2]
       // Like VS Code, less specific providers are only asked if no other has a result.
       for (const group of this.#providers.getGroups('completion', document)) {
@@ -269,12 +339,13 @@ export class Session {
         )
         const items = results.flat()
         if (items.length > 0) {
-          return items
+          const completions = items
             .sort((a, b) => compareItems(a.item, b.item))
-            .map(({ defaultRange, item }) => toLvceCompletionItem(item, defaultRange, document.model))
+            .map(({ defaultRange, item }) => toLvceCompletionItem(item, defaultRange, document, position))
+          return [...completions, ...snippets]
         }
       }
-      return []
+      return snippets
     })
   }
 
@@ -297,7 +368,7 @@ export class Session {
         .map((content) => content.value)
         .filter(Boolean)
       return contents.length > 0
-        ? { documentation: contents.join('\n\n'), documentationFormat: 'markdown' as const }
+        ? { documentation: decodeEntities(contents.join('\n\n')), documentationFormat: 'markdown' as const }
         : undefined
     })
   }
@@ -323,8 +394,8 @@ export class Session {
     if (!provider) {
       return []
     }
-    const options = { insertSpaces: true, tabSize: 2 }
     const { components, model } = requested
+    const options = detectIndentation(model.lines)
     const edits = await (provider.kind === 'formatting'
       ? this.#request<any[]>(provider, '$provideDocumentFormattingEdits', components, options)
       : this.#request<any[]>(
@@ -339,6 +410,229 @@ export class Session {
       return []
     }
     return toLvceEdits(edits, model)
+  }
+
+  // Files that no editor shows are read from disk.
+  async #readModel(uri: string): Promise<TextModel | undefined> {
+    const document = this.#documents.get(uri)
+    if (document) {
+      return document.model
+    }
+    const { error, value } = await this.#options.services('Services.readFile', URI.parse(uri).fsPath)
+    return error ? undefined : createTextModel(new TextDecoder().decode(value))
+  }
+
+  async #provideLocations(
+    textDocument: LvceTextDocument,
+    offset: number,
+    kind: ProviderKind,
+    method: string,
+    ...args: readonly unknown[]
+  ) {
+    return this.#atPosition(textDocument, offset, kind, async (document, position) => {
+      const results = await Promise.all(
+        this.#providers
+          .getGroups(kind, document)
+          .flat()
+          .map((provider) => this.#request<any[]>(provider, method, document.components, position, ...args)),
+      )
+      const locations = await Promise.all(
+        results
+          .flatMap((result) => result ?? [])
+          .map(async (location: { range: Range; targetSelectionRange?: Range; uri: any }) => {
+            const uri = URI.revive(location.uri).toString()
+            const model = await this.#readModel(uri)
+            const range = location.targetSelectionRange ?? location.range
+            return model && toEditorLocation(this.#toEditorUri(uri), range, model)
+          }),
+      )
+      return locations.filter((location) => location !== undefined)
+    })
+  }
+
+  async provideDefinition(textDocument: LvceTextDocument, offset: number) {
+    const [location] = await this.#provideLocations(textDocument, offset, 'definition', '$provideDefinition')
+    return location && collapseBlock(location)
+  }
+
+  async provideTypeDefinition(textDocument: LvceTextDocument, offset: number) {
+    const [location] = await this.#provideLocations(textDocument, offset, 'type-definition', '$provideTypeDefinition')
+    return location && collapseBlock(location)
+  }
+
+  provideImplementations(textDocument: LvceTextDocument, offset: number) {
+    return this.#provideLocations(textDocument, offset, 'implementation', '$provideImplementation')
+  }
+
+  provideReferences(textDocument: LvceTextDocument, offset: number) {
+    const context = { includeDeclaration: true }
+    return this.#provideLocations(textDocument, offset, 'reference', '$provideReferences', context)
+  }
+
+  prepareRename(textDocument: LvceTextDocument, offset: number) {
+    return this.#atPosition(textDocument, offset, 'rename', async (document) => ({
+      canRename: this.#providers.getGroups('rename', document).length > 0,
+    }))
+  }
+
+  provideRename(textDocument: LvceTextDocument, offset: number, newName: string) {
+    return this.#atPosition(textDocument, offset, 'rename', async (document, position) => {
+      for (const provider of this.#providers.getGroups('rename', document).flat()) {
+        const method = '$provideRenameEdits'
+        const result = await this.#request<any>(provider, method, document.components, position, newName)
+        if (result?.rejectReason) {
+          this.#options.showMessage('error', result.rejectReason)
+          return { canRename: false, edits: [] }
+        }
+        if (result?.edits.length > 0) {
+          return { canRename: true, edits: await this.#toWorkspaceEdits(result.edits) }
+        }
+      }
+      return { canRename: false, edits: [] }
+    })
+  }
+
+  // Lvce Editor's workspace edits: offsets in the current text of each file.
+  async #toWorkspaceEdits(edits: readonly any[]) {
+    const editsByUri = Map.groupBy(
+      edits.filter((edit) => edit.textEdit),
+      (edit) => URI.revive(edit.resource).toString(),
+    )
+    const result = await Promise.all(
+      [...editsByUri].map(async ([uri, fileEdits]) => {
+        const model = await this.#readModel(uri)
+        const offsetEdits = model
+          ? toOffsetEdits(
+              fileEdits.map((edit) => edit.textEdit),
+              model,
+            )
+          : []
+        return {
+          edits: offsetEdits.map(({ endOffset, inserted, startOffset }) => ({
+            deleted: endOffset - startOffset,
+            inserted,
+            offset: startOffset,
+          })),
+          uri: this.#toEditorUri(uri),
+        }
+      }),
+    )
+    return result.filter(({ edits }) => edits.length > 0)
+  }
+
+  // Only actions whose edits stay in this file. Lvce Editor cannot run the command of an action.
+  provideCodeActions(textDocument: LvceTextDocument, offset: number) {
+    return this.#atPosition(textDocument, offset, 'code-action', async (document, position) => {
+      const range = {
+        endColumn: position.column,
+        endLineNumber: position.lineNumber,
+        startColumn: position.column,
+        startLineNumber: position.lineNumber,
+      }
+      // The whole range of a problem at the cursor, as VS Code's light bulb does.
+      const marker = this.#markers
+        .get(document.uri)
+        .find((candidate) => isInside(candidate, position.lineNumber, position.column))
+      const context = { trigger: 1 }
+      const lists = await Promise.all(
+        this.#providers
+          .getGroups('code-action', document)
+          .flat()
+          .map(async (provider) => {
+            const method = '$provideCodeActions'
+            const list = await this.#request<any>(provider, method, document.components, marker ?? range, context)
+            const actions = await Promise.all(
+              (list?.actions ?? []).map(async (action: any) => {
+                if (action.edit || action.disabled || !action.cacheId) {
+                  return action
+                }
+                const resolved = await this.#request<any>(provider, '$resolveCodeAction', action.cacheId)
+                return { ...action, edit: resolved?.edit }
+              }),
+            )
+            if (list) {
+              this.#hostProxies.ExtHostLanguageFeatures.$releaseCodeActions(provider.handle, list.cacheId)
+            }
+            return actions
+          }),
+      )
+      return lists.flat().flatMap((action) => {
+        const edits: readonly any[] = action.edit?.edits ?? []
+        const isLocal = edits.every((edit) => edit.textEdit && URI.revive(edit.resource).toString() === document.uri)
+        if (action.disabled || edits.length === 0 || !isLocal) {
+          return []
+        }
+        return [
+          {
+            edits: toOffsetEdits(
+              edits.map((edit) => edit.textEdit),
+              document.model,
+            ),
+            kind: action.kind ?? '',
+            name: action.title,
+          },
+        ]
+      })
+    })
+  }
+
+  provideSignatureHelp(textDocument: LvceTextDocument, offset: number) {
+    return this.#atPosition(textDocument, offset, 'signature-help', async (document, position) => {
+      const context = { isRetrigger: false, triggerKind: 1 }
+      for (const provider of this.#providers.getGroups('signature-help', document).flat()) {
+        const method = '$provideSignatureHelp'
+        const help = await this.#request<any>(provider, method, document.components, position, context)
+        if (help) {
+          this.#hostProxies.ExtHostLanguageFeatures.$releaseSignatureHelp(provider.handle, help.id)
+          return toLvceSignatureHelp(help)
+        }
+      }
+      return undefined
+    })
+  }
+
+  async provideDocumentSymbols(textDocument: LvceTextDocument) {
+    return this.#atPosition(textDocument, 0, 'document-symbol', async (document) => {
+      const [provider] = this.#providers.getGroups('document-symbol', document).flat()
+      const symbols = provider && (await this.#request<any[]>(provider, '$provideDocumentSymbols', document.components))
+      return (symbols ?? []).map((symbol) => toLvceSymbol(symbol, document.model))
+    })
+  }
+
+  // Runs a command of an extension from Lvce Editor's command palette.
+  async executeCommand(id: string, active: ActiveEditor | undefined): Promise<unknown> {
+    if (active) {
+      this.#editorUris.set(normalizeUri(active.uri), active.uri)
+      const uri = this.#editor.accept(active)
+      await this.#prepare(this.#documents.get(uri)!, [])
+    }
+    try {
+      await this.activateByEvent(`onCommand:${id}`)
+      return await this.#hostProxies.ExtHostCommands.$executeContributedCommand(id)
+    } catch (error) {
+      this.#errors.push(`command ${id} failed: ${error?.message || error}`)
+      this.#options.showMessage('error', error?.message || String(error))
+      return undefined
+    } finally {
+      this.scheduleReport()
+    }
+  }
+
+  // Extensions that do not wait for a language, for example to show a status bar entry.
+  async startup(): Promise<void> {
+    await this.activateByEvent('*')
+    const events = this.#extensions.flatMap(({ manifest }) => manifest.activationEvents ?? [])
+    const patterns = events.filter((event: string) => event.startsWith('workspaceContains:'))
+    for (const event of new Set<string>(patterns)) {
+      const include = event.slice('workspaceContains:'.length)
+      const folder = this.#options.workspaceFolder
+      const files = folder ? await this.#options.services('Services.findFiles', { folder, include, maxResults: 1 }) : []
+      if (files?.length > 0) {
+        await this.activateByEvent(event)
+      }
+    }
+    await this.activateByEvent('onStartupFinished')
+    this.scheduleReport()
   }
 
   // Lvce Editor asks for diagnostics after it opens or changes a file. The host
@@ -432,6 +726,12 @@ export class Session {
       })
     }, reportDelay)
   }
+}
+
+const isInside = (range: Range, line: number, column: number): boolean => {
+  const isAfterStart = range.startLineNumber < line || (range.startLineNumber === line && range.startColumn <= column)
+  const isBeforeEnd = range.endLineNumber > line || (range.endLineNumber === line && range.endColumn >= column)
+  return isAfterStart && isBeforeEnd
 }
 
 const getFullRange = (model: TextModel) => ({

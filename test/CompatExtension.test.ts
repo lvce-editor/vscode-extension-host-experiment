@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { createBaseContributions } from '../packages/vscode-compat-bridge/src/Config.ts'
 import { createManifest } from '../packages/vscode-compat-bridge/src/Manifest.ts'
 import {
   compatExtensionId,
@@ -18,7 +19,7 @@ test('selects the shim unless the vscode host is requested', () => {
 })
 
 test('declares the compat worker as a web worker and the host as a node process', () => {
-  const manifest = createManifest(compatExtensionId)
+  const manifest = createManifest(compatExtensionId, createBaseContributions([]))
   assert.deepEqual(
     manifest.rpc.map(({ id, type, url }) => [id, type, url]),
     [
@@ -31,8 +32,10 @@ test('declares the compat worker as a web worker and the host as a node process'
 })
 
 test('activates for every language it has providers for', () => {
-  const { activation, completionProviders, diagnosticProviders, formattingProviders, hoverProviders } =
-    createManifest(compatExtensionId)
+  const { activation, completionProviders, diagnosticProviders, formattingProviders, hoverProviders } = createManifest(
+    compatExtensionId,
+    createBaseContributions([]),
+  )
   const kinds = {
     onCompletion: completionProviders,
     onDiagnostic: diagnosticProviders,
