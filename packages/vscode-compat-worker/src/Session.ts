@@ -649,10 +649,12 @@ export class Session {
         quietTimer = setTimeout(resolve, diagnosticsQuietTime)
       }
     })
+    // Another request still waits for the diagnostics of this text, so the known ones are older.
+    const isWaiting = Boolean(this.#pendingDiagnostics.get(uri))
     this.#pendingDiagnostics.set(uri, (this.#pendingDiagnostics.get(uri) ?? 0) + 1)
     try {
       const document = this.#sync(textDocument)
-      const isUnchanged = before === document.version && this.#markers.hasPublished(uri)
+      const isUnchanged = before === document.version && !isWaiting && this.#markers.hasPublished(uri)
       const preparation = this.#prepare(document, [])
       if (preparation) {
         await preparation

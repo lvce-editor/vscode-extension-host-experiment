@@ -270,7 +270,7 @@ and counted separately.
   icon fonts are ignored.
 - Extensions can write to the clipboard, but Lvce Editor does not let them read it.
 - `.csv` files open in Lvce Editor's table, so extensions for them work only with other endings.
-- Lvce Editor sometimes counts the problems of a file but shows an empty list, until the view is
+- Lvce Editor sometimes counts the problems of a file but shows an empty list, until the panel is
   opened again. The tests do that.
 - Lvce Editor's own language of a file wins: `.html` is never `django-html`, and `.blade.php` is PHP.
 - File events come only from Lvce Editor's own file change event. Watchers for files outside of

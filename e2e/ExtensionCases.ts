@@ -121,20 +121,30 @@ const expectText = async (page: Page, text: string, wait = timeout): Promise<voi
   await expect.poll(() => getText(page), { timeout: wait }).toBe(toVisibleText(text))
 }
 
-const showProblems = async (page: Page): Promise<Locator> => {
+// Lvce Editor can lose the content of the panel when a tab is chosen while the panel opens,
+// so the tab is only clicked if it is not selected already.
+const openProblems = async (page: Page): Promise<void> => {
   await runCommand(page, 'Layout: Toggle Panel')
-  await page.locator('.PanelTab[name="Problems"]').click()
+  const tab = page.locator('.PanelTab[name="Problems"]')
+  await expect(tab).toBeVisible()
+  if ((await tab.getAttribute('aria-selected')) !== 'true') {
+    await tab.click()
+  }
+}
+
+const showProblems = async (page: Page): Promise<Locator> => {
+  await openProblems(page)
   return page.locator('.ProblemLabel')
 }
 
-// Lvce Editor sometimes counts the problems but leaves the list empty. Then the view is opened again.
+// Lvce Editor sometimes counts the problems but leaves the list empty. Then the panel is opened again.
 const expectProblem = async (page: Page, problem: Locator): Promise<void> => {
   await expect(async () => {
     try {
-      await expect(problem).toBeVisible({ timeout: Math.min(timeout, 8000) })
+      await expect(problem).toBeVisible({ timeout: Math.min(timeout, 15_000) })
     } catch (error) {
-      await page.locator('.PanelTab[name="Output"]').click({ timeout: 2000 })
-      await page.locator('.PanelTab[name="Problems"]').click({ timeout: 2000 })
+      await page.locator('.Panel button[title="Close"]').click({ timeout: 2000 })
+      await openProblems(page)
       throw error
     }
   }).toPass({ timeout: timeout * 2 })

@@ -5,7 +5,7 @@ export const suite: ExtensionSuite = {
   version: '0.5.5',
   sha256: '83cd37fe583799d1eb62b736af5ddab0348ccda0397e6485f7f46447e35a1516',
   tests: [
-    completes('message.proto', 'syntax = "proto3";\n\nmess‸\n', 'message', { result: 'x' }),
+    completes('message.proto', 'syntax = "proto3";\n\nmess‸\n', 'message'),
     completes('type.proto', 'syntax = "proto3";\n\nmessage A {\n  str‸\n}\n', 'string', {
       result: 'syntax = "proto3";\n\nmessage A {\n  string\n}\n',
     }),

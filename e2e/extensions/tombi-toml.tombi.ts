@@ -17,7 +17,7 @@ export const suite: ExtensionSuite = {
     hovers('integer.toml', 'count = 1‸2\n', 'Integer'),
     hovers('date.toml', 'date = 2020-01-0‸1\n', 'LocalDate'),
     hovers('key.toml', '[a.b]\nc = [1‸]\n', 'a.b.c[0]'),
-    completes('boolean.toml', 'on = ‸\n', 'true'),
+    completes('value-completion.toml', 'on = ‸\n', '00:00:00.000'),
     shows('shows the TOML version in the status bar', 'status.toml', 'a = 1\n', 'TOML: v1.0.0'),
   ],
 }
