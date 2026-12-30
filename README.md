@@ -164,9 +164,11 @@ Running them needed these changes:
 - **Binary messages.** Like VS Code, `postMessage` keeps `ArrayBuffer`s and
   typed arrays (`src/host/WebviewMessages.ts`). Codex streams response bodies to
   its webview as `Uint8Array`s.
-- **Theme.** Webviews get the `--vscode-*` CSS variables and `vscode-dark` body
-  class of VS Code's default dark theme (Dark Modern). Otherwise both UIs show
-  dark text on a dark background.
+- **Theme.** Webviews get `--vscode-*` CSS variables with the colors of Lvce
+  Editor's active color theme, and the `vscode-dark` or `vscode-light` body
+  class that fits its background (`src/host/WebviewTheme.ts`). Colors that the
+  Lvce theme does not define come from VS Code's default theme (Dark Modern or
+  Light Modern), which is also used when the theme cannot be read.
 - Stubs for APIs the extensions touch: terminal events (there are no
   terminals), `lm.isModelProxyAvailable` (false, as without Copilot),
   `chat.registerChatSessionItemProvider`, `window.registerUriHandler`,
@@ -235,8 +237,8 @@ extension's scripts.
 `webview.html` reloads the inner frame, and messages posted before the page is
 ready are delivered when it connects. `panel.reveal()` focuses the tab and
 `panel.dispose()` closes it. Messages keep binary values and their order (see
-Claude Code and Codex), and the page gets VS Code's default dark theme
-variables.
+Claude Code and Codex), and the page gets the colors of Lvce Editor's color
+theme.
 
 Lvce Editor does not show the commands of VS Code extensions. The bridge
 therefore contributes **VS Code Extension Host: Run Command**, which lists the
@@ -389,10 +391,10 @@ https://lvce-editor.github.io/vscode-extension-host-experiment/.
   (`registerWebviewPanelSerializer`, `onWebviewPanel`). The tab title comes
   from the file name when the webview opens; later `title` changes are not
   shown. Closing the tab in Lvce Editor does not dispose the panel or view,
-  because the bridge is not notified. Webviews always get VS Code's default
-  dark theme, not Lvce Editor's theme. Lvce Editor's webview frame is
-  sandboxed without `allow-forms`, so forms cannot be submitted even with
-  `enableForms`.
+  because the bridge is not notified. Extensions are not notified when the
+  color theme changes, so an open webview keeps its colors until it loads
+  again. Lvce Editor's webview frame is sandboxed without `allow-forms`, so
+  forms cannot be submitted even with `enableForms`.
 - **Notebooks, debug adapters, SCM, tasks, terminals, tree views and
   authentication** are stubbed only, and `env.openExternal` opens nothing.
   Extensions that depend on them (for example GitLens or Jupyter) would need

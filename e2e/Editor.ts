@@ -1,4 +1,4 @@
-import { expect, type Page } from 'playwright/test'
+import { expect, type FrameLocator, type Page } from 'playwright/test'
 
 export const openFile = async (page: Page, fileName: string): Promise<void> => {
   const item = page.locator('.Explorer .TreeItem', { hasText: fileName }).first()
@@ -128,4 +128,51 @@ export const runBridgeCommand = async (
 // The html of a VS Code webview is in an inner frame of Lvce Editor's webview frame.
 export const getWebview = (page: Page) => {
   return page.frameLocator('iframe').first().frameLocator('iframe.VscodeWebview')
+}
+
+// The value of a CSS variable on the html element of Lvce Editor or of a webview.
+export const getCssVariable = (root: Page | FrameLocator, name: string): Promise<string> => {
+  return root
+    .locator('html')
+    .first()
+    .evaluate((html, property) => getComputedStyle(html).getPropertyValue(property).trim(), name)
+}
+
+// The webview has the colors of Lvce Editor's active color theme: `--vscode-*`
+// variable -> variable of the Lvce theme.
+export const expectLvceTheme = async (page: Page): Promise<void> => {
+  const names = {
+    '--vscode-editor-background': '--MainBackground',
+    '--vscode-list-activeSelectionBackground': '--ListActiveSelectionBackground',
+    '--vscode-sideBar-background': '--SideBarBackground',
+  }
+  for (const [vscodeName, lvceName] of Object.entries(names)) {
+    const expected = await getCssVariable(page, lvceName)
+    expect(expected, `${lvceName} of the Lvce theme`).not.toBe('')
+    await expect.poll(() => getCssVariable(getWebview(page), vscodeName), { message: vscodeName }).toBe(expected)
+  }
+}
+
+// The visible background at the left edge of the webview has the color of the Lvce theme's variable.
+export const expectPageBackground = async (page: Page, lvceName: string): Promise<void> => {
+  const expected = await page.evaluate((name) => {
+    const element = document.createElement('div')
+    element.style.backgroundColor = `var(${name})`
+    document.body.append(element)
+    const color = getComputedStyle(element).backgroundColor
+    element.remove()
+    return color
+  }, lvceName)
+  await expect
+    .poll(() =>
+      getWebview(page)
+        .locator('body')
+        .evaluate((body) => {
+          const colors = body.ownerDocument
+            .elementsFromPoint(5, body.ownerDocument.documentElement.clientHeight / 2)
+            .map((element) => getComputedStyle(element).backgroundColor)
+          return colors.find((color) => color !== 'rgba(0, 0, 0, 0)')
+        }),
+    )
+    .toBe(expected)
 }

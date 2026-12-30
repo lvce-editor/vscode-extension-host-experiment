@@ -11,6 +11,7 @@ import { matchesGlob } from './Glob.ts'
 import { TextDocument } from './TextDocument.ts'
 import * as Types from './VscodeTypes.ts'
 import { createWebviewPanelApi, createWebviewViewApi, type WebviewPanelState, Webviews } from './Webviews.ts'
+import { createWebviewTheme, type LvceTheme } from './WebviewTheme.ts'
 
 const { CancellationTokenSource, Disposable, EventEmitter, Uri } = Types
 type Uri = Types.Uri
@@ -365,6 +366,7 @@ export class ExtensionHost {
   readonly #onDidChangeTabs = new EventEmitter<any>()
   readonly #onDidChangeActiveTextEditor = new EventEmitter<any>()
   readonly #onDidChangeVisibleTextEditors = new EventEmitter<any>()
+  readonly #onDidChangeActiveColorTheme = new EventEmitter<{ kind: number }>()
   readonly #languageIds = new Set<string>()
   #activeDocument: TextDocument | undefined
   #lastChangeTime = 0
@@ -386,6 +388,15 @@ export class ExtensionHost {
       log: (message) => this.log(message),
     })
     this.vscode = this.#createApi()
+  }
+
+  // Applies to webviews that load from now on.
+  setTheme(theme: LvceTheme | undefined): void {
+    const { kind } = this.webviews.theme
+    this.webviews.setTheme(createWebviewTheme(theme))
+    if (this.webviews.theme.kind !== kind) {
+      this.#onDidChangeActiveColorTheme.fire({ kind: this.webviews.theme.kind })
+    }
   }
 
   log(message: string): void {
@@ -1229,7 +1240,9 @@ export class ExtensionHost {
       get activeTextEditor() {
         return host.#activeDocument ? host.#createTextEditor(host.#activeDocument) : undefined
       },
-      activeColorTheme: { kind: 2 },
+      get activeColorTheme() {
+        return { kind: host.webviews.theme.kind }
+      },
       createOutputChannel: (name: string) => createLogOutputChannel(name, (message) => host.log(message)),
       createStatusBarItem: () => ({
         dispose() {},
@@ -1258,7 +1271,7 @@ export class ExtensionHost {
       onDidOpenTerminal: Types.noneEvent,
       onDidStartTerminalShellExecution: Types.noneEvent,
       terminals: [],
-      onDidChangeActiveColorTheme: Types.noneEvent,
+      onDidChangeActiveColorTheme: host.#onDidChangeActiveColorTheme.event,
       onDidChangeActiveTextEditor: host.#onDidChangeActiveTextEditor.event,
       onDidChangeTextEditorSelection: Types.noneEvent,
       onDidChangeTextEditorVisibleRanges: Types.noneEvent,

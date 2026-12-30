@@ -2,11 +2,13 @@
 import { pathToFileURL } from 'node:url'
 import { ExtensionHost, installVscodeModule } from './ExtensionHost.ts'
 import * as LanguageFeatures from './LanguageFeatures.ts'
+import type { LvceTheme } from './WebviewTheme.ts'
 
 export interface InitializeOptions {
   readonly extensionsPath: string
   readonly workspaceFolder?: string
   readonly settings?: Record<string, unknown>
+  readonly theme?: LvceTheme
 }
 
 // Settings applied below the user's settings:
@@ -57,6 +59,7 @@ export const initialize = async (options: InitializeOptions): Promise<void> => {
       settings: { ...defaultSettings, ...options.settings },
       ...(workspaceFolder && { workspaceFolder }),
     })
+    host.setTheme(options.theme)
     installVscodeModule(host)
     // Child processes forked by language clients must run as Node, not Electron.
     process.env.ELECTRON_RUN_AS_NODE = '1'
@@ -116,6 +119,17 @@ export const waitForWindowEvents = async () => {
   return (await getHost()).webviews.waitForWindowEvents()
 }
 
+// Lvce Editor's active color theme, sent before a webview opens and as the
+// answer to a `theme` window event. Without a theme, the last one is kept.
+export const setTheme = async (theme?: LvceTheme) => {
+  const host = await getHost()
+  if (theme) {
+    host.setTheme(theme)
+  } else {
+    host.webviews.setTheme(host.webviews.theme)
+  }
+}
+
 export const getStatus = async () => {
   const host = state.host
   if (!host) {
@@ -144,6 +158,7 @@ export const commandMap = {
   'VscodeExtensionHost.provideDiagnostics': provideDiagnostics,
   'VscodeExtensionHost.provideHover': provideHover,
   'VscodeExtensionHost.runCommand': runCommand,
+  'VscodeExtensionHost.setTheme': setTheme,
   'VscodeExtensionHost.showView': showView,
   'VscodeExtensionHost.waitForWindowEvents': waitForWindowEvents,
 }
