@@ -174,6 +174,8 @@ and counted separately.
 - File events come only from Lvce Editor's own file change event. Watchers for files outside of
   the workspace do not fire.
 - Extension settings are read once, when the host starts.
+- A host that crashes is not restarted. Requests then fail after 10 seconds each, until Lvce
+  Editor is restarted.
 - Formatting assumes two spaces when the formatter has no configuration of its own.
 - Even Better TOML's schema support is off, for the same reason as in the shim.
 - Linux x64 only, as for the shim.
