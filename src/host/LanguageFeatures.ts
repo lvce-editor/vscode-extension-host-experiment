@@ -17,6 +17,13 @@ export const LvceCompletionKind = {
   Folder: 6,
   File: 7,
   Field: 8,
+  Class: 9,
+  Interface: 10,
+  Module: 11,
+  Enum: 12,
+  EnumMember: 13,
+  Constant: 14,
+  Struct: 15,
 } as const
 
 export interface LvceCompletionItem {
@@ -39,15 +46,18 @@ export interface LvceDiagnostic {
   readonly type: 'error' | 'warning' | 'info' | 'hint'
 }
 
+// VS Code sends no kind for some items and shows them as properties, so do the same.
 const toLvceKind = (kind: number | undefined): number => {
   const { CompletionItemKind } = Types
   switch (kind) {
+    case undefined:
+    case CompletionItemKind.Property:
+      return LvceCompletionKind.Property
     case CompletionItemKind.Method:
     case CompletionItemKind.Function:
     case CompletionItemKind.Constructor:
       return LvceCompletionKind.Function
     case CompletionItemKind.Variable:
-    case CompletionItemKind.Constant:
       return LvceCompletionKind.Variable
     case CompletionItemKind.Field:
       return LvceCompletionKind.Field
@@ -57,12 +67,22 @@ const toLvceKind = (kind: number | undefined): number => {
       return LvceCompletionKind.Folder
     case CompletionItemKind.File:
       return LvceCompletionKind.File
-    case CompletionItemKind.Property:
     case CompletionItemKind.Class:
+      return LvceCompletionKind.Class
     case CompletionItemKind.Interface:
+      return LvceCompletionKind.Interface
     case CompletionItemKind.Module:
-      return LvceCompletionKind.Property
+      return LvceCompletionKind.Module
+    case CompletionItemKind.Enum:
+      return LvceCompletionKind.Enum
+    case CompletionItemKind.EnumMember:
+      return LvceCompletionKind.EnumMember
+    case CompletionItemKind.Constant:
+      return LvceCompletionKind.Constant
+    case CompletionItemKind.Struct:
+      return LvceCompletionKind.Struct
     default:
+      // Kinds without a Lvce Editor equivalent (Text, Unit, Snippet, Color, Reference, Event, ...).
       return LvceCompletionKind.Value
   }
 }
