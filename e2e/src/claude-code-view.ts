@@ -1,6 +1,6 @@
 import { expect } from 'playwright/test'
 import type { E2eTest } from '../E2eTest.ts'
-import { focusEnd, getWebview, openFile, runBridgeCommand } from '../Editor.ts'
+import { expectLvceTheme, expectPageBackground, focusEnd, getWebview, openFile, runBridgeCommand } from '../Editor.ts'
 
 // Anthropic's Claude Code extension (Anthropic.claude-code from Open VSX),
 // unmodified. "Open in Side Bar" focuses its webview view, which is shown as a
@@ -30,5 +30,9 @@ export const test: E2eTest = {
     await expect
       .poll(() => launched.logs.join('\n'), { timeout: 30_000 })
       .toMatch(/Received message from webview: \{"type":"request".*"type":"init"/)
+    // Lvce Editor's default theme is dark. The page behind the chat has its side bar color.
+    await expect(webview.locator('body')).toHaveClass(/vscode-dark/)
+    await expectLvceTheme(page)
+    await expectPageBackground(page, '--SideBarBackground')
   },
 }

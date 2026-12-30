@@ -1,6 +1,6 @@
 import { expect } from 'playwright/test'
 import type { E2eTest } from '../E2eTest.ts'
-import { focusEnd, getWebview, openFile, runBridgeCommand } from '../Editor.ts'
+import { expectLvceTheme, expectPageBackground, focusEnd, getWebview, openFile, runBridgeCommand } from '../Editor.ts'
 
 // OpenAI's Codex extension (openai.chatgpt from Open VSX), unmodified. Its
 // command opens the Codex chat, a webview view in a view container, which is
@@ -29,14 +29,9 @@ export const test: E2eTest = {
     await expect(webview.getByText('Use API Key')).toBeVisible()
     // The webview's log messages arrive in the extension, which writes them to its log.
     await expect.poll(() => launched.logs.join('\n'), { timeout: 30_000 }).toContain('React root render requested')
-    // The default dark theme's variables are applied.
+    // Lvce Editor's default theme is dark. The page behind the chat has its side bar color.
     await expect(webview.locator('body')).toHaveClass(/vscode-dark/)
-    await expect
-      .poll(() =>
-        webview
-          .locator('html')
-          .evaluate((html) => getComputedStyle(html).getPropertyValue('--vscode-button-background')),
-      )
-      .toBe('#0078d4')
+    await expectLvceTheme(page)
+    await expectPageBackground(page, '--SideBarBackground')
   },
 }
