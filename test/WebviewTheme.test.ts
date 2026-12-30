@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { createWebviewTheme, defaultTheme, getThemeScript, parseThemeColors } from '../src/host/WebviewTheme.ts'
+import {
+  createWebviewTheme,
+  defaultStyles,
+  defaultTheme,
+  getDefaultStyleScript,
+  getThemeScript,
+  parseThemeColors,
+} from '../src/host/WebviewTheme.ts'
 
 // Shape of the CSS that Lvce Editor creates for a color theme.
 const createCss = (colors: Record<string, string>): string => {
@@ -100,4 +107,41 @@ test('the script applies the theme and escapes its name', () => {
   assert.equal(document.body.dataset.vscodeThemeId, id)
   assert.equal(document.body.dataset.vscodeThemeKind, 'vscode-dark')
   assert.match(document.documentElement.style.cssText, /--vscode-sideBar-background: #1b2020;/)
+})
+
+test('the default styles only use variables that the theme defines', () => {
+  const variables = [...defaultStyles.matchAll(/var\(--vscode-([\w-]+)/g)].map((match) => match[1])
+  assert.ok(variables.includes('foreground'))
+  assert.ok(variables.includes('input-background'))
+  assert.ok(variables.includes('scrollbarSlider-background'))
+  for (const name of new Set(variables)) {
+    assert.ok(name in defaultTheme.variables, `${name} is not defined by the theme`)
+  }
+  assert.ok(defaultStyles.startsWith('@layer lvce-webview-defaults {'))
+})
+
+test('the default styles are linked before the extension styles', () => {
+  const appended: unknown[] = []
+  const document = {
+    head: { append: (element: unknown) => appended.push(element) },
+    documentElement: { append: () => assert.fail('the head is used') },
+    createElement: (tagName: string) => {
+      assert.equal(tagName, 'link')
+      return {}
+    },
+  }
+  runInNewContext(getDefaultStyleScript(), { document, location: { href: 'http://abc.localhost:1234/' }, URL })
+  assert.deepEqual(appended, [{ rel: 'stylesheet', href: 'http://abc.localhost:1234/vscode-defaults.css' }])
+})
+
+test('a failing link of the default styles does not stop the script', () => {
+  const document = {
+    head: {
+      append: () => {
+        throw new Error('blocked')
+      },
+    },
+    createElement: () => ({}),
+  }
+  assert.doesNotThrow(() => runInNewContext(getDefaultStyleScript(), { document, location: { href: 'http://a/' } }))
 })
