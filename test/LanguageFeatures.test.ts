@@ -25,6 +25,39 @@ test('converts completion items', () => {
   })
 })
 
+test('converts Color completions with their hex value as a swatch color', () => {
+  const document = new TextDocument(Types.Uri.file('/style.css'), 'css', 1, 'h1 { color: ')
+  const item = new Types.CompletionItem('rebeccapurple', Types.CompletionItemKind.Color)
+  item.documentation = '#663399'
+  assert.deepEqual(toLvceCompletionItem(document, item), {
+    color: '#663399',
+    flags: 0,
+    kind: 16,
+    label: 'rebeccapurple',
+    snippet: 'rebeccapurple',
+  })
+})
+
+test('takes the color of a Color completion from a MarkdownString', () => {
+  const document = new TextDocument(Types.Uri.file('/style.css'), 'css', 1, '')
+  const item = new Types.CompletionItem('tomato', Types.CompletionItemKind.Color)
+  item.documentation = new Types.MarkdownString('rgb(255, 99, 71)')
+  assert.equal(toLvceCompletionItem(document, item).color, 'rgb(255, 99, 71)')
+})
+
+test('does not pass values that are not a plain color', () => {
+  const document = new TextDocument(Types.Uri.file('/style.css'), 'css', 1, '')
+  const invalid = new Types.CompletionItem('var(--x)', Types.CompletionItemKind.Color)
+  invalid.documentation = 'url(x); background: red'
+  invalid.detail = '#12345'
+  assert.equal(toLvceCompletionItem(document, invalid).color, undefined)
+  assert.equal(toLvceCompletionItem(document, invalid).kind, 16)
+  const notColorKind = new Types.CompletionItem('red', Types.CompletionItemKind.Value)
+  notColorKind.documentation = '#ff0000'
+  assert.equal(toLvceCompletionItem(document, notColorKind).color, undefined)
+  assert.equal(toLvceCompletionItem(document, notColorKind).kind, 2)
+})
+
 test('converts diagnostics', () => {
   const diagnostic = new Types.Diagnostic(new Types.Range(1, 2, 1, 5), 'oops', Types.DiagnosticSeverity.Warning)
   diagnostic.source = 'ts'
