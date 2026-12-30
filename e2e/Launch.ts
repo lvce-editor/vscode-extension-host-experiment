@@ -2,7 +2,7 @@
 // directories, a unique Chromium user data directory and a temporary workspace.
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright'
 import { applicationName, paths } from '../scripts/Config.ts'
 import { getExecutablePath } from '../scripts/prepareApp.ts'
@@ -12,6 +12,8 @@ export interface LaunchOptions {
   readonly files: Record<string, string>
   readonly settings?: Record<string, unknown>
   readonly disabledExtensions?: readonly string[]
+  // The app to start (default: the one with the shim host).
+  readonly appPath?: string
 }
 
 export interface LaunchedApp extends AsyncDisposable {
@@ -53,7 +55,7 @@ const setContentSize = async (app: ElectronApplication, page: Page, size: typeof
 }
 
 export const launch = async (
-  { disabledExtensions = [], files, settings = {} }: LaunchOptions,
+  { appPath = paths.app, disabledExtensions = [], files, settings = {} }: LaunchOptions,
   video?: VideoOptions,
 ): Promise<LaunchedApp> => {
   // Outside of this repository, so that the workspace is not inside a git checkout.
@@ -77,7 +79,9 @@ export const launch = async (
   }
   await mkdir(workspace, { recursive: true })
   for (const [relativePath, content] of Object.entries(files)) {
-    await writeFile(join(workspace, relativePath), content)
+    const path = join(workspace, relativePath)
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, content)
   }
   const configDir = join(xdg.XDG_CONFIG_HOME, applicationName)
   await mkdir(configDir, { recursive: true })
@@ -109,7 +113,7 @@ export const launch = async (
   const app = await _electron.launch({
     args: ['--no-sandbox', `--user-data-dir=${join(profile, 'chromium')}`, workspace],
     env,
-    executablePath: getExecutablePath(paths.app),
+    executablePath: getExecutablePath(appPath),
     timeout: 60_000,
   })
   const logs: string[] = []

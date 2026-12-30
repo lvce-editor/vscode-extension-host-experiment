@@ -13,6 +13,14 @@ export const getLvceDownloadUrl = (): string => {
   return `https://github.com/lvce-editor/lvce-editor/releases/download/${lvce.version}/${lvce.assetName}`
 }
 
+// The VS Code release whose extension host runs unmodified in the "vscode" host
+// (packages/vscode-ext-host). The protocol definitions come from the same commit.
+export const vscode = {
+  commit: '53e22f8aa5946d286eab3a97b26de88053d9d44e',
+  repository: 'https://github.com/microsoft/vscode.git',
+  version: '1.152.0',
+}
+
 // VS Code's built-in extensions, as published to Open VSX from the
 // MIT-licensed Code - OSS sources, followed by third-party extensions.
 export const vscodeExtensions = [
@@ -107,10 +115,38 @@ export const vscodeExtensions = [
 export interface PinnedExtension {
   readonly id: string
   readonly version: string
+  readonly sha256: string
   readonly targetPlatform?: string
 }
 
-export const getOpenVsxUrl = ({ id, version, targetPlatform }: PinnedExtension): string => {
+// Extensions of the app with VS Code's own extension host: the ones above without
+// the coding agents, whose webviews it cannot show yet, and some that need more of
+// the VS Code API than the shim has.
+export const vscodeHostExtensions: readonly PinnedExtension[] = [
+  ...vscodeExtensions.filter((extension) => !('targetPlatform' in extension)),
+  {
+    id: 'dbaeumer.vscode-eslint',
+    version: '3.0.34',
+    sha256: 'ca5334d46f6a39079e751ef4601bfc9f86bc3a46483e87291ec609239d161308',
+  },
+  {
+    id: 'bradlc.vscode-tailwindcss',
+    version: '0.16.0',
+    sha256: '3fd7ceb8b20a88d1df01c3c95f240e7b3db14fd66b8f003c1d686790608d1942',
+  },
+  {
+    id: 'esbenp.prettier-vscode',
+    version: '12.4.0',
+    sha256: 'fb730ea4306d09cdc0a3aaa9e9baae28058cc97a4fbfce8b056b377a0639a9fe',
+  },
+  {
+    id: 'Vue.volar',
+    version: '3.4.5',
+    sha256: '0020f3c3ae6b81c1952ff8c442dae5a15b02729ceeb4a4a2ee8c5e1573a80dc0',
+  },
+]
+
+export const getOpenVsxUrl = ({ id, version, targetPlatform }: Omit<PinnedExtension, 'sha256'>): string => {
   const [namespace, name] = id.split('.')
   if (targetPlatform) {
     return `https://open-vsx.org/api/${namespace}/${name}/${targetPlatform}/${version}/file/${id}-${version}@${targetPlatform}.vsix`
@@ -123,10 +159,31 @@ export const paths = {
   vscodeExtensions: `${root}/.tmp/vscode-extensions`,
   extensionDist: `${root}/dist/extension`,
   app: `${root}/.tmp/app`,
+  compatExtensionDist: `${root}/dist/compat-extension`,
+  vscodeHostApp: `${root}/.tmp/app-vscode-host`,
+  vscodeSource: `${root}/.tmp/vscode-source`,
+  vscodeExtHost: `${root}/.tmp/vscode-ext-host`,
 }
 
 // The id under which the bridge is installed as an Lvce Editor builtin extension.
 export const bridgeExtensionId = 'builtin.vscode-extension-host'
+
+// The id of the bridge to VS Code's own extension host (packages/vscode-compat-bridge).
+export const compatExtensionId = 'builtin.vscode-compat'
+
+// Which extension host an app uses. Each app contains one of them:
+//   shim    the hand-written `vscode` module in src/host
+//   vscode  VS Code's unmodified extension host with vscode-compat-worker
+export type HostKind = 'shim' | 'vscode'
+
+export const parseHostKind = (args: readonly string[]): HostKind => {
+  const prefix = '--host='
+  const kind = args.find((arg) => arg.startsWith(prefix))?.slice(prefix.length) ?? 'shim'
+  if (kind !== 'shim' && kind !== 'vscode') {
+    throw new Error(`Unknown extension host "${kind}", expected "shim" or "vscode"`)
+  }
+  return kind
+}
 
 // Lvce Editor's own language features, which tests disable to prove that
 // results come from the VS Code extensions.
@@ -136,6 +193,9 @@ export const lvceLanguageFeatureExtensions = [
   'builtin.language-features-typescript',
   'builtin.language-features-json',
 ]
+
+// Lvce Editor's own ports of these tools, which would hide the VS Code extensions.
+export const lvceToolExtensions = ['builtin.eslint', 'builtin.prettier']
 
 // The patched app uses its own configuration and data directories.
 export const applicationName = 'lvce-vscode-experiment'
