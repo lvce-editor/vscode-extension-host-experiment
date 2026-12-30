@@ -86,12 +86,20 @@ const loadTests = async (): Promise<readonly NamedTest[]> => {
   const fileNames = (await readdir(srcDir))
     .filter((fileName) => fileName.endsWith('.ts') && fileName.includes(filter))
     .sort()
-  return Promise.all(
+  const loaded = await Promise.all(
     fileNames.map(async (fileName) => {
-      const { test } = (await import(pathToFileURL(join(srcDir, fileName)).href)) as { test: E2eTest }
-      return { baseName: fileName.replace(/\.ts$/, ''), test }
+      const { skip, test } = (await import(pathToFileURL(join(srcDir, fileName)).href)) as {
+        skip?: number
+        test: E2eTest
+      }
+      return { baseName: fileName.replace(/\.ts$/, ''), skip, test }
     }),
   )
+  // `export const skip = 1` keeps a test that needs a dependency release, without running it.
+  for (const { skip, test } of loaded.filter((entry) => entry.skip)) {
+    console.info(`- skipped ${test.name} (export const skip)`)
+  }
+  return loaded.filter((entry) => !entry.skip).map(({ baseName, test }) => ({ baseName, test }))
 }
 
 // --shard=1/3 runs every third test, starting with the first one.
