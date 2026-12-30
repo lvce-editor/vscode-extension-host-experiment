@@ -42,12 +42,8 @@ const openPath = async (page: Page, path: string): Promise<void> => {
   await expect(page.locator('.EditorRow').first()).toBeAttached({ timeout: 30_000 })
 }
 
-const getPosition = async (page: Page): Promise<string> => {
-  return (await page.locator('.StatusBarItem[name="EditorPosition"]').textContent()) ?? ''
-}
-
-// The row of the cursor in the editor. The status bar keeps the old position if a file is
-// opened at an empty selection.
+// The row of the cursor in the editor. The status bar sometimes keeps the old position, for
+// example if a file is opened at an empty selection.
 const getCursorRow = (page: Page): Promise<number> => {
   return page.evaluate(() => {
     const cursor = document.querySelector('.EditorCursor')?.getBoundingClientRect()
@@ -59,12 +55,7 @@ const getCursorRow = (page: Page): Promise<number> => {
 const toPosition = (text: string, offset: number) => {
   const lines = text.slice(0, offset).split('\n')
   const line = lines.at(-1)!
-  return { column: line.length, row: lines.length - 1, visibleColumn: toVisibleText(line).length }
-}
-
-const expectPosition = async (page: Page, row: number, column: number): Promise<void> => {
-  const pattern = new RegExp(`^Ln ${row + 1}, Col ${column + 1}\\b`)
-  await expect.poll(() => getPosition(page), { timeout: 3000 }).toMatch(pattern)
+  return { column: toVisibleText(line).length, row: lines.length - 1 }
 }
 
 // Where a character is on the screen.
@@ -91,20 +82,29 @@ const getPoint = (page: Page, row: number, column: number): Promise<{ readonly x
     }, column)
 }
 
+const expectCursor = async (page: Page, row: number, column: number): Promise<void> => {
+  await expect(async () => {
+    const { x } = await getPoint(page, row, column)
+    const left = await page.evaluate(() => document.querySelector('.EditorCursor')?.getBoundingClientRect().left)
+    expect(await getCursorRow(page)).toBe(row)
+    expect(Math.abs((left ?? Infinity) - x)).toBeLessThan(3)
+  }).toPass({ timeout: 3000 })
+}
+
 // With the mouse: keys that are pressed in quick succession can overtake each other.
 const select = async (page: Page, { endOffset, startOffset, text }: ReturnType<typeof parseMarkedText>) => {
   const start = toPosition(text, startOffset)
   const end = toPosition(text, endOffset)
   await expect(async () => {
-    const from = await getPoint(page, start.row, start.visibleColumn)
-    const to = await getPoint(page, end.row, end.visibleColumn)
+    const from = await getPoint(page, start.row, start.column)
+    const to = await getPoint(page, end.row, end.column)
     await page.mouse.click(from.x + 1, from.y)
-    await expectPosition(page, start.row, start.column)
+    await expectCursor(page, start.row, start.column)
     if (endOffset > startOffset) {
       await page.mouse.down()
       await page.mouse.move(to.x + 1, to.y, { steps: 5 })
       await page.mouse.up()
-      await expectPosition(page, end.row, end.column)
+      await expectCursor(page, end.row, end.column)
     }
   }).toPass({ timeout: 30_000 })
 }
@@ -259,6 +259,8 @@ const runTextCase = async (page: Page, testCase: TextCase, workspace: string): P
       const source = page.locator('.MainTabSelected', { hasText: basename(testCase.file) })
       await expect(async () => {
         if ((await source.isVisible()) && (await getCursorRow(page)) === before) {
+          // Lvce Editor sometimes ignores the key until the editor is clicked again.
+          await setOnlyCursor(page, testCase)
           await page.keyboard.press('F12')
         }
         await expect(page.locator('.MainTabSelected', { hasText: basename(target) })).toBeVisible({ timeout: 4000 })

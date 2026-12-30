@@ -272,6 +272,8 @@ and counted separately.
 - `.csv` files open in Lvce Editor's table, so extensions for them work only with other endings.
 - Lvce Editor sometimes counts the problems of a file but shows an empty list, until the panel is
   opened again. The tests do that.
+- In rare runs, Lvce Editor ignores F12 until the editor is clicked again, or its status bar stops
+  showing the cursor position. The tests click first, and read the cursor from the editor.
 - Lvce Editor's own language of a file wins: `.html` is never `django-html`, and `.blade.php` is PHP.
 - File events come only from Lvce Editor's own file change event. Watchers for files outside of
   the workspace do not fire.
