@@ -39,6 +39,7 @@ const setup = async (context: TestContext, overrides: Record<string, Methods> = 
   hostProtocol.send(createMessageOfType(MessageType.Ready))
 
   const creating = Session.create({
+    bridge: async () => undefined,
     hostPort: port1 as any,
     notifyDiagnosticsChanged: (uri) => notified.push(uri),
     services: async (method, ...args) => {
@@ -100,11 +101,12 @@ test('gives the host its extensions and workspace, and the tab list before any r
   assert.equal(initData.workspace.name, 'workspace')
   await session.activateByEvent('onLanguage:css')
   const methods = calls.map(([method]) => method)
-  assert.deepEqual(methods.slice(0, 5), [
+  assert.deepEqual(methods.slice(0, 6), [
     '$initializeTelemetryLevel',
     '$initializeConfiguration',
     '$initializeWorkspace',
     '$acceptLanguageIds',
+    '$setWordDefinitions',
     '$acceptEditorTabModel',
   ])
   assert.equal(methods.at(-1), '$activateByEvent')
@@ -257,6 +259,21 @@ test('returns published diagnostics and asks for a refresh when more arrive', as
   assert.deepEqual(notified, [uri])
   // The text is the same, so this answers at once.
   assert.equal((await session.provideDiagnostics(css('a'))).length, 2)
+})
+
+test('waits for the diagnostics of the current text in each of several requests', async (context) => {
+  const { mainThread, session } = await setup(context)
+  const publish = (...messages: string[]) =>
+    mainThread.MainThreadDiagnostics.$changeMany('x', [
+      [URI.parse(uri), messages.map((message) => ({ ...range(1, 2), message, severity: 8 }))],
+    ])
+  const requested = session.provideDiagnostics(css('a'))
+  await publish('old')
+  await requested
+  // Lvce Editor uses only the answer to its latest request, so that one must not be outdated.
+  const requests = [session.provideDiagnostics(css('b')), session.provideDiagnostics(css('b'))]
+  await publish()
+  assert.deepEqual(await Promise.all(requests), [[], []])
 })
 
 test('rejects and counts calls without an implementation', async (context) => {

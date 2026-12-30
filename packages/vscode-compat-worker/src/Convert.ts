@@ -1,7 +1,7 @@
 // Converts results of the host's providers to Lvce Editor's language feature protocol.
 import { snippetToText } from '../../../src/host/SnippetText.ts'
 import type { Marker } from './Markers.ts'
-import { offsetAt, type Range, type TextModel } from './TextModel.ts'
+import { offsetAt, type Position, type Range, type TextModel } from './TextModel.ts'
 
 // Lvce Editor's completion item kinds (completion-worker EditorCompletionType).
 const LvceKind = { Field: 8, File: 7, Folder: 6, Function: 3, Keyword: 5, Property: 1, Value: 2, Variable: 4 }
@@ -43,6 +43,7 @@ export interface SuggestItem {
   readonly b?: number
   readonly c?: string
   readonly e?: string
+  readonly f?: string
   readonly h?: string
   readonly i?: number
   readonly j?: CompletionRange
@@ -68,7 +69,28 @@ export const compareItems = (a: SuggestItem, b: SuggestItem): number => {
   return left < right ? -1 : 1
 }
 
-export const toLvceCompletionItem = (item: SuggestItem, defaultRange: CompletionRange, model: TextModel) => {
+const wordPattern = /[\w-]+$/
+const jsonWordPattern = /[\w.-]+$/
+
+// VS Code compares items with the text that they replace, Lvce Editor with the word before
+// the cursor. With these fields (scripts/Patches.ts), Lvce Editor finds "Auth::check" for
+// "Auth::ch": it compares items with `filterPrefix` and the word without its first
+// `filterSkip` characters. As in VS Code, spaces at the start are ignored.
+export const getFilter = (lineBefore: string, typed: number, languageId: string) => {
+  const replaced = lineBefore.slice(lineBefore.length - typed)
+  const pattern = languageId === 'json' || languageId === 'jsonc' ? jsonWordPattern : wordPattern
+  const word = pattern.exec(lineBefore)?.[0] ?? ''
+  return typed > word.length
+    ? { filterPrefix: replaced.slice(0, typed - word.length).trimStart() }
+    : { filterSkip: word.length - typed }
+}
+
+export const toLvceCompletionItem = (
+  item: SuggestItem,
+  defaultRange: CompletionRange,
+  { languageId, model }: { readonly languageId: string; readonly model: TextModel },
+  position: Position,
+) => {
   const label = getLabel(item)
   const insertText = item.h ?? label
   const range = item.j ?? defaultRange
@@ -83,6 +105,14 @@ export const toLvceCompletionItem = (item: SuggestItem, defaultRange: Completion
     },
     snippet: item.i !== undefined && item.i & insertAsSnippet ? snippetToText(insertText) : insertText,
     ...(item.c && { detail: item.c }),
+    ...(item.f && item.f !== label && { filterText: item.f }),
+    ...(replace.startLineNumber === position.lineNumber &&
+      replace.startColumn <= position.column &&
+      getFilter(
+        model.lines[position.lineNumber - 1].slice(0, position.column - 1),
+        position.column - replace.startColumn,
+        languageId,
+      )),
   }
 }
 
@@ -119,4 +149,60 @@ export const toLvceEdits = (edits: readonly HostTextEdit[], model: TextModel) =>
     inserted: text,
     startOffset: offsetAt(model, { column: range.startColumn, lineNumber: range.startLineNumber }),
   }))
+}
+
+const entities: Readonly<Record<string, string>> = { amp: '&', gt: '>', lt: '<', nbsp: ' ', quot: '"' }
+
+// VS Code escapes text with HTML entities (MarkdownString.appendText). Lvce Editor's hover
+// shows them as they are. In code, they are not entities.
+export const decodeEntities = (markdown: string): string => {
+  const parts = markdown.split(/(```[\s\S]*?```|`[^`\n]*`)/)
+  return parts
+    .map((part, index) => {
+      const isCode = index % 2 === 1
+      return isCode
+        ? part
+        : part.replaceAll(/&(?:#(\d{1,6})|(\w+));/g, (match, code, name) =>
+            code ? String.fromCodePoint(Number(code)) : (entities[name] ?? match),
+          )
+    })
+    .join('')
+}
+
+const toText = (documentation: { readonly value: string } | string | undefined): string => {
+  return (typeof documentation === 'string' ? documentation : documentation?.value) ?? ''
+}
+
+export const toLvceSignatureHelp = ({ activeParameter, activeSignature, signatures }: any) => ({
+  activeParameter: signatures[activeSignature]?.activeParameter ?? activeParameter ?? 0,
+  activeSignature: activeSignature ?? 0,
+  signatures: signatures.map(({ documentation, label, parameters }: any) => ({
+    documentation: toText(documentation),
+    label,
+    parameters: (parameters ?? []).map((parameter: any) => ({
+      documentation: toText(parameter.documentation),
+      // Either the text itself or its place in the label of the signature.
+      label: Array.isArray(parameter.label) ? label.slice(...parameter.label) : parameter.label,
+    })),
+  })),
+})
+
+export const toLvceSymbol = (symbol: any, model: TextModel): object => {
+  const getOffsets = (range: Range): readonly [number, number] => [
+    offsetAt(model, { column: range.startColumn, lineNumber: range.startLineNumber }),
+    offsetAt(model, { column: range.endColumn, lineNumber: range.endLineNumber }),
+  ]
+  const [startOffset, endOffset] = getOffsets(symbol.range)
+  const [selectionStartOffset, selectionEndOffset] = getOffsets(symbol.selectionRange)
+  return {
+    children: (symbol.children ?? []).map((child: any) => toLvceSymbol(child, model)),
+    detail: symbol.detail ?? '',
+    endOffset,
+    // The protocol counts from zero, the kinds of Lvce Editor and the public API from one.
+    kind: symbol.kind + 1,
+    name: symbol.name,
+    selectionEndOffset,
+    selectionStartOffset,
+    startOffset,
+  }
 }

@@ -1,0 +1,66 @@
+import { type ExtensionSuite, runs } from '../ExtensionSuite.ts'
+
+export const suite: ExtensionSuite = {
+  id: 'Tyriar.sort-lines',
+  version: '1.12.0',
+  sha256: 'feecf004b40c9a9e73ba81347d61b69bb231f24df72d01b6b9a17435542deec9',
+  tests: [
+    runs('sorts lines', 'Sort lines (ascending, case sensitive)', 'ascending.txt', '«b\nc\na»', 'a\nb\nc'),
+    runs('sorts upper case first', 'Sort lines (ascending, case sensitive)', 'case.txt', '«b\nC\na»', 'C\na\nb'),
+    runs('sorts without case', 'Sort lines (ascending, case insensitive)', 'insensitive.txt', '«b\nC\na»', 'a\nb\nC'),
+    runs(
+      'sorts and removes duplicates',
+      'Sort lines (unique ascending, case sensitive)',
+      'unique.txt',
+      '«b\na\nb»',
+      'a\nb',
+    ),
+    runs(
+      'keeps lines that differ only in case',
+      'Sort lines (unique ascending, case insensitive)',
+      'unique-insensitive.txt',
+      '«b\na\nB»',
+      'a\nb\nB',
+    ),
+    runs(
+      'sorts in descending order',
+      'Sort lines (descending, case sensitive)',
+      'descending.txt',
+      '«b\nc\na»',
+      'c\nb\na',
+    ),
+    runs('sorts by length', 'Sort lines (line length ascending)', 'length.txt', '«ccc\na\nbb»', 'a\nbb\nccc'),
+    runs(
+      'sorts by descending length',
+      'Sort lines (line length descending)',
+      'length-descending.txt',
+      '«a\nccc\nbb»',
+      'ccc\nbb\na',
+    ),
+    runs('sorts numbers naturally', 'Sort lines (natural)', 'natural.txt', '«a10\na2\na1»', 'a1\na2\na10'),
+    runs('removes duplicates', 'Sort lines (remove duplicate lines)', 'duplicates.txt', '«b\na\nb»', 'b\na'),
+    runs('keeps only duplicates', 'Sort lines (keep only duplicated lines)', 'only-duplicates.txt', '«b\na\nb»', 'b'),
+    runs(
+      'keeps only unique lines',
+      'Sort lines (keep only not duplicated lines)',
+      'no-duplicates.txt',
+      '«b\na\nb»',
+      'a',
+    ),
+    runs(
+      'sorts only the selection',
+      'Sort lines (ascending, case sensitive)',
+      'selection.txt',
+      'z\n«c\nb»\na',
+      'z\nb\nc\na',
+    ),
+    runs(
+      'sorts the whole file if the settings say so',
+      'Sort lines (ascending, case sensitive)',
+      'file.txt',
+      'b\nc\na‸',
+      'a\nb\nc',
+      { settings: { 'sortLines.sortEntireFile': true } },
+    ),
+  ],
+}

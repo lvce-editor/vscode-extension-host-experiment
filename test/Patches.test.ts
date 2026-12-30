@@ -17,6 +17,21 @@ const createFixture = async () => {
   )
   await writeFile(join(root, 'packages/shared-process/dist-startup/chunk-ABC.js'), 'var applicationName = "lvce";\n')
   await writeFile(join(root, 'packages/shared-process/dist-startup/chunk-DEF.js'), 'var other = 1;\n')
+  await mkdir(join(root, 'static/abc/packages/editor-worker/dist'), { recursive: true })
+  await writeFile(
+    join(root, 'static/abc/packages/editor-worker/dist/editorWorkerMain.js'),
+    '    widgets: a ? b : closeWidgetsMaybe(editor.widgets || [])\n  };\n  if (!editor.modified) {}\n',
+  )
+  await mkdir(join(root, 'static/abc/packages/completion-worker/dist'), { recursive: true })
+  await writeFile(
+    join(root, 'static/abc/packages/completion-worker/dist/completionWorkerMain.js'),
+    `  if (word === EmptyString$1) {
+    return completionItems.map(addEmptyMatch);
+    const result = fuzzySearch(word, label);
+  return getWordAtOffset(editorUid);
+        if (label.toLowerCase().startsWith(word.toLowerCase())) {
+`,
+  )
   await writeFile(join(root, 'package.json'), '{\n  "productName": "Lvce Editor"\n}\n')
   return root
 }
@@ -24,8 +39,8 @@ const createFixture = async () => {
 test('applies all patches', async () => {
   const root = await createFixture()
   try {
-    const results = await applyPatches(root, createPatches('lvce-test'))
-    assert.equal(results.length, 4)
+    const results = await applyPatches(root, createPatches('lvce-test', 'abc'))
+    assert.equal(results.length, 9)
     assert.equal(
       await readFile(join(root, 'packages/shared-process/dist-startup/chunk-ABC.js'), 'utf8'),
       'var applicationName = "lvce-test";\n',
@@ -33,6 +48,10 @@ test('applies all patches', async () => {
     assert.equal(
       await readFile(join(root, 'packages/main-process/dist/mainProcessMain.js'), 'utf8'),
       "const applicationName = 'lvce-test';\n",
+    )
+    assert.match(
+      await readFile(join(root, 'static/abc/packages/editor-worker/dist/editorWorkerMain.js'), 'utf8'),
+      /widget\.id === SourceAction\$1/,
     )
   } finally {
     await rm(root, { force: true, recursive: true })
@@ -44,7 +63,7 @@ test('fails when a patch target is missing', async () => {
   try {
     await writeFile(join(root, 'packages/main-process/dist/mainProcessMain.js'), "const applicationName = 'renamed';\n")
     await assert.rejects(
-      applyPatches(root, createPatches('lvce-test')),
+      applyPatches(root, createPatches('lvce-test', 'abc')),
       /main process application name.*matched 0 times/,
     )
   } finally {

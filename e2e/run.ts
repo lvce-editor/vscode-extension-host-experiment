@@ -3,23 +3,30 @@
 // --host=vscode runs e2e/vscode-host against the app with VS Code's own extension
 // host (`npm run prepare-app:vscode-host`). It also keeps the log, a screenshot and
 // the compat worker's report of passing tests.
+// --extension=<id> runs the suite e2e/extensions/<id>.ts against the app of that VS Code
+// extension (scripts/prepareExtensionApp.ts). It must run without network: e2e/offline.sh.
 // With E2E_RECORD_VIDEO=1, each test is recorded to .tmp/e2e-videos together
 // with results.json and index.html (passing and failing tests alike).
-import { access, copyFile, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseHostKind, paths, root } from '../scripts/Config.ts'
+import { loadSuite } from '../scripts/extensionSuites.ts'
+import { getExtensionAppPath } from '../scripts/prepareExtensionApp.ts'
 import type { E2eTest } from './E2eTest.ts'
+import { createExtensionTests, getScreenshotName } from './ExtensionCases.ts'
 import { launch, type LaunchedApp } from './Launch.ts'
+import { assertOffline } from './Offline.ts'
 import { type E2eResult, renderIndex } from './VideoReport.ts'
 import { getReportPath } from './VscodeHost.ts'
 
 const args = process.argv.slice(2)
 const host = parseHostKind(args)
 const filter = args.find((arg) => !arg.startsWith('--')) || ''
-const isVscodeHost = host === 'vscode'
-const suffix = isVscodeHost ? '-vscode-host' : ''
-const appPath = isVscodeHost ? paths.vscodeHostApp : paths.app
+const extensionId = args.find((arg) => arg.startsWith('--extension='))?.slice('--extension='.length)
+const isVscodeHost = host === 'vscode' || extensionId !== undefined
+const suffix = extensionId ? `-extensions/${extensionId}` : isVscodeHost ? '-vscode-host' : ''
+const appPath = extensionId ? getExtensionAppPath(extensionId) : isVscodeHost ? paths.vscodeHostApp : paths.app
 const srcDir = join(root, 'e2e', isVscodeHost ? 'vscode-host' : 'src')
 const artifactsDir = join(root, '.tmp', `e2e-artifacts${suffix}`)
 const videosDir = join(root, '.tmp', `e2e-videos${suffix}`)
@@ -64,19 +71,43 @@ const withTimeout = async <T>(promise: Promise<T>, timeout: number, message: str
   }
 }
 
-const fileNames = (await readdir(srcDir))
-  .filter((fileName) => fileName.endsWith('.ts') && fileName.includes(filter))
-  .sort()
-await rm(artifactsDir, { force: true, recursive: true })
+interface NamedTest {
+  readonly baseName: string
+  readonly test: E2eTest
+}
+
+const loadTests = async (): Promise<readonly NamedTest[]> => {
+  if (extensionId) {
+    assertOffline()
+    return createExtensionTests(await loadSuite(extensionId))
+      .map((test, index) => ({ baseName: getScreenshotName(index, test.name), test }))
+      .filter(({ baseName, test }) => baseName.includes(filter) || test.name.includes(filter))
+  }
+  const fileNames = (await readdir(srcDir))
+    .filter((fileName) => fileName.endsWith('.ts') && fileName.includes(filter))
+    .sort()
+  return Promise.all(
+    fileNames.map(async (fileName) => {
+      const { test } = (await import(pathToFileURL(join(srcDir, fileName)).href)) as { test: E2eTest }
+      return { baseName: fileName.replace(/\.ts$/, ''), test }
+    }),
+  )
+}
+
+// --shard=1/3 runs every third test, starting with the first one.
+const [shard, shards] = (args.find((arg) => arg.startsWith('--shard='))?.slice('--shard='.length) ?? '1/1')
+  .split('/')
+  .map(Number)
+const tests = (await loadTests()).filter((_test, index) => index % shards === shard - 1)
+if (shards === 1) {
+  await rm(artifactsDir, { force: true, recursive: true })
+}
 if (recordVideo) {
   await rm(videosDir, { force: true, recursive: true })
   await mkdir(videosDir, { recursive: true })
 }
-let failed = 0
-const results: E2eResult[] = []
-for (const fileName of fileNames) {
-  const { test } = (await import(pathToFileURL(join(srcDir, fileName)).href)) as { test: E2eTest }
-  const baseName = fileName.replace(/\.ts$/, '')
+
+const runTest = async ({ baseName, test }: NamedTest): Promise<E2eResult> => {
   const videoFile = recordVideo ? `${baseName}.webm` : undefined
   const start = performance.now()
   const videoOptions = videoFile ? { path: join(videosDir, videoFile) } : undefined
@@ -84,14 +115,11 @@ for (const fileName of fileNames) {
   let error: string | undefined
   try {
     await withTimeout(test.run({ launched, page: launched.page }), testTimeout, `Test timed out after ${testTimeout}ms`)
-    console.info(`✓ ${test.name} (${Math.round(performance.now() - start)}ms)`)
     if (isVscodeHost) {
       await saveArtifacts(launched, baseName)
     }
   } catch (caught) {
-    failed++
     error = String(caught?.stack || caught)
-    console.error(`✗ ${test.name}\n${error}`)
     await saveArtifacts(launched, baseName)
   } finally {
     await launched[Symbol.asyncDispose]()
@@ -101,14 +129,50 @@ for (const fileName of fileNames) {
   if (videoFile && !video) {
     console.error(`no recording was saved for ${test.name}`)
   }
-  results.push({ name: test.name, status: error ? 'failed' : 'passed', durationMs, error, video })
+  return { name: test.name, status: error ? 'failed' : 'passed', durationMs, error, video }
 }
+
+// Lvce Editor has rare races, for example it can lose a key or a click. With several hundred tests,
+// one of them fails in most runs, so a test of an extension gets a second try in a new app. This
+// is never silent: the first failure is logged, in the results, and a warning in GitHub Actions.
+const runTestWithRetry = async (namedTest: NamedTest): Promise<E2eResult> => {
+  const result = await runTest(namedTest)
+  if (!extensionId || !result.error) {
+    return result
+  }
+  const { baseName, test } = namedTest
+  console.error(`↻ ${test.name}: failed, trying again\n${result.error}`)
+  for (const directory of [artifactsDir, videosDir]) {
+    const fileNames = (await fileExists(directory)) ? await readdir(directory) : []
+    for (const fileName of fileNames.filter((name) => name.startsWith(`${baseName}.`))) {
+      await rename(join(directory, fileName), join(directory, `first-try-${fileName}`))
+    }
+  }
+  const second = await runTest(namedTest)
+  if (process.env.GITHUB_ACTIONS && !second.error) {
+    console.info(`::warning title=Passed only on the second try::${extensionId}: ${test.name}`)
+  }
+  return { ...second, firstError: result.error }
+}
+
+const results: E2eResult[] = []
+for (const namedTest of tests) {
+  const result = await runTestWithRetry(namedTest)
+  results.push(result)
+  if (result.error) {
+    console.error(`✗ ${result.name}\n${result.error}`)
+  } else {
+    const note = result.firstError ? ', second try' : ''
+    console.info(`✓ ${result.name} (${Math.round(result.durationMs)}ms${note})`)
+  }
+}
+const failed = results.filter((result) => result.status === 'failed').length
 if (recordVideo && results.length > 0) {
   await writeFile(join(videosDir, 'results.json'), JSON.stringify(results, null, 2) + '\n')
   await writeFile(join(videosDir, 'index.html'), renderIndex(results))
 }
-console.info(`${fileNames.length - failed}/${fileNames.length} passed`)
-if (fileNames.length === 0) {
+console.info(`${tests.length - failed}/${tests.length} passed`)
+if (tests.length === 0) {
   console.error(`No e2e tests match "${filter}"`)
   process.exitCode = 1
 } else if (failed > 0) {

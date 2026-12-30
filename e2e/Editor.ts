@@ -102,8 +102,12 @@ export const runCommand = async (page: Page, query: string, label: string | RegE
     await expect(input).toBeVisible({ timeout: 5000 })
   }).toPass({ timeout: 30_000 })
   // One input event: Lvce Editor writes its state back into the input after each event,
-  // so characters that are typed in quick succession can get lost.
-  await input.fill(`>${query}`)
+  // so characters that are typed in quick succession can get lost. The whole text gets lost
+  // if the palette was still opening, and is then entered again.
+  await expect(async () => {
+    await input.fill(`>${query}`, { timeout: 2000 })
+    await expect(page.locator('.QuickPickItem', { hasText: label })).toHaveCount(1, { timeout: 5000 })
+  }).toPass({ timeout: 30_000 })
   await selectQuickPickItem(page, label)
 }
 

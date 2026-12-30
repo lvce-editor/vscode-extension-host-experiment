@@ -159,6 +159,10 @@ export const paths = {
   app: `${root}/.tmp/app`,
   compatExtensionDist: `${root}/dist/compat-extension`,
   vscodeHostApp: `${root}/.tmp/app-vscode-host`,
+  // The patched app without extensions, and its copies with one VS Code extension each.
+  baseApp: `${root}/.tmp/app-base`,
+  extensionApps: `${root}/.tmp/extension-apps`,
+  suites: `${root}/e2e/extensions`,
   vscodeSource: `${root}/.tmp/vscode-source`,
   vscodeExtHost: `${root}/.tmp/vscode-ext-host`,
 }

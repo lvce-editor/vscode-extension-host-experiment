@@ -14,7 +14,7 @@ export interface Patch {
   readonly expectedCount: number
 }
 
-export const createPatches = (applicationName: string): Patch[] => [
+export const createPatches = (applicationName: string, commit: string): Patch[] => [
   {
     directory: 'packages/main-process/dist',
     expectedCount: 1,
@@ -47,6 +47,52 @@ export const createPatches = (applicationName: string): Patch[] => [
     replace: '"productName": "Lvce Editor (VS Code Extension Host Experiment)"',
     search: '"productName": "Lvce Editor"',
   },
+  {
+    // v0.130.8 closes the menu when the editor loses the focus, which is before the click arrives.
+    directory: `static/${commit}/packages/editor-worker/dist`,
+    expectedCount: 1,
+    file: /^editorWorkerMain\.js$/,
+    name: 'quick fixes can be chosen with the mouse',
+    replace:
+      ': (editor.widgets || []).filter(widget => isPersistentWidget(widget.id) || widget.id === SourceAction$1)\n  };\n  if (!editor.modified',
+    search: ': closeWidgetsMaybe(editor.widgets || [])\n  };\n  if (!editor.modified',
+  },
+  // v0.130.8 compares completions with the word before the cursor, so it hides "Auth::check"
+  // for "Auth::ch". See getFilter in packages/vscode-compat-worker/src/Convert.ts.
+  {
+    directory: `static/${commit}/packages/completion-worker/dist`,
+    expectedCount: 1,
+    file: /^completionWorkerMain\.js$/,
+    name: 'completions are compared with the text that they replace',
+    replace:
+      "const pattern = (completionItem.filterPrefix || '') + word.slice(completionItem.filterSkip || 0);\n    const result = pattern ? fuzzySearch(pattern, completionItem.filterText || label) : [0, 0];",
+    search: 'const result = fuzzySearch(word, label);',
+  },
+  {
+    directory: `static/${commit}/packages/completion-worker/dist`,
+    expectedCount: 1,
+    file: /^completionWorkerMain\.js$/,
+    name: 'completions that start with the text that they replace are first',
+    replace: 'if (pattern && (completionItem.filterText || label).toLowerCase().startsWith(pattern.toLowerCase())) {',
+    search: 'if (label.toLowerCase().startsWith(word.toLowerCase())) {',
+  },
+  {
+    directory: `static/${commit}/packages/completion-worker/dist`,
+    expectedCount: 1,
+    file: /^completionWorkerMain\.js$/,
+    name: 'completions use the same word when they are opened as while typing',
+    replace: "return (await getCompletionContext(editorUid)).wordBefore || '';",
+    search: 'return getWordAtOffset(editorUid);',
+  },
+  {
+    directory: `static/${commit}/packages/completion-worker/dist`,
+    expectedCount: 1,
+    file: /^completionWorkerMain\.js$/,
+    name: 'completions are also compared if no word is before the cursor',
+    replace:
+      '  if (word === EmptyString$1 && !completionItems.some(item => item.filterPrefix)) {\n    return completionItems.map(addEmptyMatch);',
+    search: '  if (word === EmptyString$1) {\n    return completionItems.map(addEmptyMatch);',
+  },
 ]
 
 const countOccurrences = (text: string, search: string): number => {
@@ -74,7 +120,10 @@ export const applyPatches = async (appRoot: string, patches: readonly Patch[]): 
       }
       count += occurrences
       files.push(relative(appRoot, path))
-      await writeFile(path, content.replaceAll(patch.search, patch.replace))
+      await writeFile(
+        path,
+        content.replaceAll(patch.search, () => patch.replace),
+      )
     }
     if (count !== patch.expectedCount) {
       throw new Error(
