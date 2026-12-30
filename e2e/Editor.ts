@@ -101,7 +101,9 @@ export const runCommand = async (page: Page, query: string, label: string | RegE
     await page.keyboard.press('Control+Shift+P')
     await expect(input).toBeVisible({ timeout: 5000 })
   }).toPass({ timeout: 30_000 })
-  await input.pressSequentially(query)
+  // One input event: Lvce Editor writes its state back into the input after each event,
+  // so characters that are typed in quick succession can get lost.
+  await input.fill(`>${query}`)
   await selectQuickPickItem(page, label)
 }
 
@@ -119,7 +121,7 @@ export const runBridgeCommand = async (
   const input = page.locator('#QuickPick input[name="QuickPickInput"]')
   await runCommand(page, command)
   await expect(input).toHaveAttribute('placeholder', placeholder, { timeout: 30_000 })
-  await input.pressSequentially(query)
+  await input.fill(query)
   await selectQuickPickItem(page, itemLabel)
 }
 

@@ -30,6 +30,7 @@ export interface SessionOptions {
 }
 
 const requestTimeout = 10_000
+const startupTimeout = 10_000
 const diagnosticsTimeout = 5000
 const diagnosticsQuietTime = 250
 const reportDelay = 200
@@ -190,7 +191,15 @@ export class Session {
       return undefined
     }
     return (async () => {
-      await Promise.all([this.activateByEvent(`onLanguage:${languageId}`), this.activateByEvent('onLanguage')])
+      await Promise.all([
+        this.activateByEvent(`onLanguage:${languageId}`),
+        this.activateByEvent('onLanguage'),
+        // Extensions like Prettier register their providers when startup has finished. Without
+        // this, the first request could be answered by another extension that was faster.
+        withTimeout(this.activateByEvent('onStartupFinished'), startupTimeout, 'startup is slow').catch((error) => {
+          this.#errors.push(`onStartupFinished: ${error?.message || error}`)
+        }),
+      ])
       if (kinds.length > 0) {
         await this.#providers.waitFor(kinds, document)
       }

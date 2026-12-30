@@ -1,6 +1,5 @@
 // VS Code's protocol over the MessagePort whose other end the unmodified host holds.
 import {
-  createMessageOfType,
   isMessageOfType,
   type MessagePassingProtocol,
   MessageType,
@@ -70,8 +69,4 @@ export const performHandshake = async (protocol: MessagePassingProtocol, initDat
   } finally {
     clearTimeout(timer)
   }
-}
-
-export const terminate = (protocol: MessagePassingProtocol): void => {
-  protocol.send(createMessageOfType(MessageType.Terminate))
 }

@@ -13,13 +13,7 @@ export const getLvceDownloadUrl = (): string => {
   return `https://github.com/lvce-editor/lvce-editor/releases/download/${lvce.version}/${lvce.assetName}`
 }
 
-// The VS Code release whose extension host runs unmodified in the "vscode" host
-// (packages/vscode-ext-host). The protocol definitions come from the same commit.
-export const vscode = {
-  commit: '53e22f8aa5946d286eab3a97b26de88053d9d44e',
-  repository: 'https://github.com/microsoft/vscode.git',
-  version: '1.152.0',
-}
+export { vscode } from '../packages/vscode-ext-host/scripts/vscodeVersion.ts'
 
 // VS Code's built-in extensions, as published to Open VSX from the
 // MIT-licensed Code - OSS sources, followed by third-party extensions.
@@ -152,6 +146,10 @@ export const getOpenVsxUrl = ({ id, version, targetPlatform }: Omit<PinnedExtens
     return `https://open-vsx.org/api/${namespace}/${name}/${targetPlatform}/${version}/file/${id}-${version}@${targetPlatform}.vsix`
   }
   return `https://open-vsx.org/api/${namespace}/${name}/${version}/file/${id}-${version}.vsix`
+}
+
+export const getVsixFileName = ({ id, targetPlatform, version }: PinnedExtension): string => {
+  return `${id}-${version}${targetPlatform ? `@${targetPlatform}` : ''}.vsix`
 }
 
 export const paths = {

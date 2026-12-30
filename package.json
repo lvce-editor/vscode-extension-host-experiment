@@ -18,6 +18,7 @@
     "lint": "prettier --check .",
     "test": "node --test 'test/*.test.ts'",
     "type-check": "tsc",
+    "test:vscode-host": "node --import ./test/vscode-host/register.ts --test 'test/vscode-host/*.test.ts'",
     "test:integration": "node --test --test-concurrency=1 'test/integration/*.test.ts'"
   },
   "prettier": {
