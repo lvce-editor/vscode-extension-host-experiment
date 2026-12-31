@@ -47,16 +47,6 @@ export const createPatches = (applicationName: string, commit: string): Patch[] 
     replace: '"productName": "Lvce Editor (VS Code Extension Host Experiment)"',
     search: '"productName": "Lvce Editor"',
   },
-  {
-    // v0.130.8 closes the menu when the editor loses the focus, which is before the click arrives.
-    directory: `static/${commit}/packages/editor-worker/dist`,
-    expectedCount: 1,
-    file: /^editorWorkerMain\.js$/,
-    name: 'quick fixes can be chosen with the mouse',
-    replace:
-      ': (editor.widgets || []).filter(widget => isPersistentWidget(widget.id) || widget.id === SourceAction$1)\n  };\n  if (!editor.modified',
-    search: ': closeWidgetsMaybe(editor.widgets || [])\n  };\n  if (!editor.modified',
-  },
   // v0.130.8 compares completions with the word before the cursor, so it hides "Auth::check"
   // for "Auth::ch". See getFilter in packages/vscode-compat-worker/src/Convert.ts.
   {
