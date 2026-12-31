@@ -46,7 +46,9 @@ const { EventEmitter, Uri } = Types
 export const webviewFileExtension = '.vscode-webview'
 
 export type WindowEvent =
-  | { readonly type: 'open'; readonly uri: string }
+  // `title` is the panel title. The uri names the generated `<title>.vscode-webview` file,
+  // so the editor needs the title to label the tab.
+  | { readonly type: 'open'; readonly title: string; readonly uri: string }
   | { readonly type: 'close'; readonly uri: string }
   // The bridge answers with `setTheme`.
   | { readonly type: 'theme' }
@@ -434,7 +436,7 @@ export class Webviews {
 
   reveal(panel: WebviewPanelState): void {
     if (!panel.isDisposed) {
-      this.#emit({ type: 'open', uri: panel.uri })
+      this.#emit({ title: panel.title, type: 'open', uri: panel.uri })
     }
   }
 
@@ -451,7 +453,7 @@ export class Webviews {
     const content = { title: options.title, url: this.getPanelUrl(panel), viewType: options.viewType }
     writeFileSync(filePath, JSON.stringify(content), { mode: 0o600 })
     this.#panels.set(id, panel)
-    this.#emit({ type: 'open', uri: panel.uri })
+    this.#emit({ title: panel.title, type: 'open', uri: panel.uri })
     return panel
   }
 

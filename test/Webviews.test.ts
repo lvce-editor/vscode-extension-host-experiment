@@ -146,6 +146,8 @@ test('a webview panel serves its html and resources and exchanges messages', asy
   const [openEvent] = await windowEvents
   assert.equal(openEvent.type, 'open')
   assert.ok(openEvent.uri.endsWith(`Webview Sample${webviewFileExtension}`), openEvent.uri)
+  // The tab label is the panel title, not the file name.
+  assert.equal(openEvent.title, 'Webview Sample')
 
   // The worker of the Lvce webview reads this file.
   const { title, url } = JSON.parse(await readFile(openEvent.uri, 'utf8'))
@@ -274,6 +276,7 @@ test('a webview view opens as a tab, is resolved by its provider and exchanges m
   const [openEvent] = await windowEvents
   assert.equal(openEvent.type, 'open')
   assert.ok(openEvent.uri.endsWith(`Sample Chat${webviewFileExtension}`), openEvent.uri)
+  assert.equal(openEvent.title, 'Sample Chat')
   const { title, url } = JSON.parse(await readFile(openEvent.uri, 'utf8'))
   assert.equal(title, 'Sample Chat')
 
@@ -322,7 +325,7 @@ test('a webview view opens as a tab, is resolved by its provider and exchanges m
   // Focusing the view again reveals the same tab instead of resolving a new view.
   const revealEvents = host.webviews.waitForWindowEvents()
   await host.vscode.commands.executeCommand(`${viewId}.focus`)
-  assert.deepEqual(await revealEvents, [{ type: 'open', uri: openEvent.uri }])
+  assert.deepEqual(await revealEvents, [{ title: 'Sample Chat', type: 'open', uri: openEvent.uri }])
   const activated = await host.activate('lvce-experiment.webview-view-sample')
   assert.equal((activated?.exports as any).provider.resolveCount, 1)
   assert.equal(host.missingApi.size, 0, [...host.missingApi].join(', '))
