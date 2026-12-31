@@ -311,7 +311,7 @@ defined explicitly.
 ### Building the application
 
 `npm run prepare-app` downloads the pinned Lvce Editor release
-(`lvce-v0.130.8_amd64.deb`, verified by sha256) and unpacks it with
+(`lvce-v0.131.12_amd64.deb`, verified by sha256) and unpacks it with
 `dpkg-deb`. It then applies checked string replacements (`scripts/Patches.ts`).
 Each patch must match the expected number of times, otherwise the build fails:
 
@@ -414,7 +414,7 @@ https://lvce-editor.github.io/vscode-extension-host-experiment/.
 
 ## Pinned inputs
 
-See `scripts/Config.ts`: Lvce Editor `v0.130.8`, VS Code's
+See `scripts/Config.ts`: Lvce Editor `v0.131.12`, VS Code's
 `vscode.{html,css,typescript,json,php}-language-features@1.95.3` and
 `vscode.emmet@1.95.3` from Open VSX (built from the MIT-licensed Code - OSS
 sources), the third-party extensions listed above, and the linux-x64 builds of

@@ -4,9 +4,9 @@ import { fileURLToPath } from 'node:url'
 export const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
 
 export const lvce = {
-  version: 'v0.130.8',
-  assetName: 'lvce-v0.130.8_amd64.deb',
-  sha256: 'efa41273331797a85350ab5d35c2567c1ad2561c7a4b64aa71d9209590b227d9',
+  version: 'v0.131.12',
+  assetName: 'lvce-v0.131.12_amd64.deb',
+  sha256: 'e96d446906f83e560ce8161e2300e20d2ee233afc634e090d26dafa604e8a36c',
 }
 
 export const getLvceDownloadUrl = (): string => {
