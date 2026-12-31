@@ -5,6 +5,7 @@ import {
   createWebviewTheme,
   defaultStyles,
   defaultTheme,
+  getCanvasScript,
   getDefaultStyleScript,
   getThemeScript,
   parseThemeColors,
@@ -144,4 +145,85 @@ test('a failing link of the default styles does not stop the script', () => {
     createElement: () => ({}),
   }
   assert.doesNotThrow(() => runInNewContext(getDefaultStyleScript(), { document, location: { href: 'http://a/' } }))
+})
+
+const transparent = 'rgba(0, 0, 0, 0)'
+
+// Runs the script in a page with these computed styles. `background` is the
+// background that the page's own style sheets give the html element.
+const runCanvasScript = ({ prefersDark = false } = {}) => {
+  const page = { background: transparent, bodyBackground: transparent, colorScheme: 'normal' }
+  const documentElement = { style: { backgroundColor: '' } }
+  const body = {}
+  const document = { addEventListener: () => {}, body, documentElement, head: {}, readyState: 'loading' }
+  const frames: (() => void)[] = []
+  let notify = () => {}
+  runInNewContext(getCanvasScript(defaultTheme), {
+    document,
+    getComputedStyle: (element: unknown) => ({
+      backgroundColor:
+        element === body ? page.bodyBackground : documentElement.style.backgroundColor || page.background,
+      backgroundImage: 'none',
+      colorScheme: page.colorScheme,
+    }),
+    matchMedia: () => ({ matches: prefersDark }),
+    MutationObserver: class {
+      constructor(callback: () => void) {
+        notify = callback
+      }
+      observe() {}
+      takeRecords() {}
+    },
+    requestAnimationFrame: (callback: () => void) => frames.push(callback),
+  })
+  const runFrame = (): number => {
+    for (const frame of frames.splice(0)) {
+      frame()
+    }
+    return frames.length
+  }
+  // The inline background of the html element after the page's styles changed.
+  const change = (changes: Partial<typeof page>, update = notify): string => {
+    Object.assign(page, changes)
+    update()
+    return documentElement.style.backgroundColor
+  }
+  return { change, document, runFrame }
+}
+
+const editorBackground = 'var(--vscode-editor-background)'
+
+test('a transparent page has the background of the editor while it is dark', () => {
+  const { change } = runCanvasScript()
+  assert.equal(change({}), '')
+  assert.equal(change({ colorScheme: 'dark' }), editorBackground)
+  assert.equal(change({}), editorBackground)
+  assert.equal(change({ colorScheme: 'normal' }), '')
+  assert.equal(change({ colorScheme: 'light' }), '')
+})
+
+test('each frame is checked while the page loads', () => {
+  const { change, document, runFrame } = runCanvasScript()
+  assert.equal(change({ colorScheme: 'dark' }, runFrame), editorBackground)
+  assert.equal(runFrame(), 1)
+  document.readyState = 'complete'
+  assert.equal(change({ colorScheme: 'normal' }, runFrame), '')
+  assert.equal(runFrame(), 0)
+})
+
+test('a dark page keeps its own background', () => {
+  const { change } = runCanvasScript()
+  assert.equal(change({ background: 'rgb(1, 2, 3)', colorScheme: 'dark' }), '')
+  assert.equal(change({ background: transparent }), editorBackground)
+  assert.equal(change({ bodyBackground: 'rgb(1, 2, 3)' }), '')
+})
+
+test('a page with both color schemes is dark if dark is preferred', () => {
+  assert.equal(runCanvasScript().change({ colorScheme: 'light dark' }), '')
+  assert.equal(runCanvasScript({ prefersDark: true }).change({ colorScheme: 'light dark' }), editorBackground)
+})
+
+test('a dark page keeps its canvas in a light theme', () => {
+  const light = createWebviewTheme({ css: createCss({ MainBackground: '#ffffff' }), id: 'light' })
+  assert.equal(getCanvasScript(light), '')
 })
