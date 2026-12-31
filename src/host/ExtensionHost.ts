@@ -10,6 +10,7 @@ import { join, relative, sep } from 'node:path'
 import { matchesGlob } from './Glob.ts'
 import { TextDocument } from './TextDocument.ts'
 import * as Types from './VscodeTypes.ts'
+import { parseContainerIcon, type WebviewIcon } from './WebviewIcons.ts'
 import { createWebviewPanelApi, createWebviewViewApi, type WebviewPanelState, Webviews } from './Webviews.ts'
 import { createWebviewTheme, type LvceTheme } from './WebviewTheme.ts'
 
@@ -555,6 +556,19 @@ export class ExtensionHost {
     return views
   }
 
+  #getViewContainerIcon(containerId: string | undefined): WebviewIcon | undefined {
+    for (const { packageJSON, path } of this.descriptions) {
+      // One list for each location, for example `activitybar` and `secondarySidebar`.
+      for (const containers of Object.values<any>(packageJSON.contributes?.viewsContainers || {})) {
+        const container = Array.isArray(containers) && containers.find((item) => item?.id === containerId)
+        if (container) {
+          return parseContainerIcon(path, container.icon)
+        }
+      }
+    }
+    return undefined
+  }
+
   // Waits until an extension registers a provider for the view, at most `timeout` ms.
   async #waitForWebviewViewProvider(viewId: string, timeout: number): Promise<boolean> {
     if (this.webviewViewProviders.has(viewId)) {
@@ -606,6 +620,7 @@ export class ExtensionHost {
     await this.webviews.listen()
     const view = this.webviews.createPanel({
       extensionPath: registration.extensionPath || this.#options.extensionsPath,
+      icon: this.#getViewContainerIcon(contributed?.containerId),
       kind: 'view',
       options: { retainContextWhenHidden: Boolean(registration.options?.webviewOptions?.retainContextWhenHidden) },
       title: contributed?.name || viewId,

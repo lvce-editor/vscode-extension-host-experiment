@@ -345,6 +345,74 @@ export const getThemeScript = (theme: WebviewTheme): string => {
   applyTheme()`
 }
 
+const isDark = (theme: WebviewTheme): boolean => {
+  return theme.kind === ColorThemeKind.Dark || theme.kind === ColorThemeKind.HighContrast
+}
+
+// Part of the script that runs in the webview before the extension's scripts.
+// Chromium paints an opaque, almost black canvas behind a frame with a dark color
+// scheme, because the frame around it has none. A transparent page that sets
+// `color-scheme: dark`, like Codex while it loads, would hide the editor's
+// background, so it gets that background itself. (The outer frame cannot follow
+// the page's color scheme instead: it would be late, and Chromium paints a white
+// canvas in the meantime.) A dark page in a light theme keeps the canvas, because
+// its text would not be readable on the theme's background.
+export const getCanvasScript = (theme: WebviewTheme): string => {
+  if (!isDark(theme)) {
+    return ''
+  }
+  return `const canvasRoot = document.documentElement
+  const canvasBackground = 'var(--vscode-editor-background)'
+  const isTransparent = (element) => {
+    const { backgroundColor, backgroundImage } = getComputedStyle(element)
+    return backgroundColor === 'rgba(0, 0, 0, 0)' && backgroundImage === 'none'
+  }
+  const hasDarkCanvas = () => {
+    const names = getComputedStyle(canvasRoot).colorScheme.split(' ')
+    const dark = names.includes('dark') && (!names.includes('light') || matchMedia('(prefers-color-scheme: dark)').matches)
+    return dark && isTransparent(canvasRoot) && (!document.body || isTransparent(document.body))
+  }
+  let ownsBackground = false
+  const updateCanvas = () => {
+    if (ownsBackground && canvasRoot.style.backgroundColor === canvasBackground) {
+      canvasRoot.style.backgroundColor = ''
+    }
+    ownsBackground = hasDarkCanvas()
+    if (ownsBackground) {
+      canvasRoot.style.backgroundColor = canvasBackground
+    }
+    // Not the changes above.
+    canvasObserver.takeRecords()
+  }
+  const canvasObserver = new MutationObserver(updateCanvas)
+  const observeCanvas = () => {
+    canvasObserver.observe(canvasRoot, { attributes: true })
+    if (document.body) {
+      canvasObserver.observe(document.body, { attributes: true })
+    }
+    if (document.head) {
+      canvasObserver.observe(document.head, { attributes: true, characterData: true, childList: true, subtree: true })
+    }
+    updateCanvas()
+  }
+  document.addEventListener('DOMContentLoaded', observeCanvas, { once: true })
+  // Style sheets apply when they have loaded.
+  document.addEventListener('load', updateCanvas, true)
+  // A busy page gets the load event of a style sheet only after it was painted
+  // with it, so each frame is checked before it is painted while the page loads.
+  const checkFrame = () => {
+    const isLoading = document.readyState !== 'complete'
+    if (!isLoading || !ownsBackground) {
+      updateCanvas()
+    }
+    if (isLoading) {
+      requestAnimationFrame(checkFrame)
+    }
+  }
+  observeCanvas()
+  checkFrame()`
+}
+
 // Default styles of VS Code webviews (like VS Code's own webview defaults and
 // its form controls), built from the --vscode-* variables above. They are in a
 // cascade layer that is declared before any extension layer, so extension
@@ -380,7 +448,6 @@ export const defaultStyles = `@layer lvce-webview-defaults {
   pre {
     color: var(--vscode-textPreformat-foreground);
     background-color: var(--vscode-textCodeBlock-background);
-    padding: 8px 12px;
     border-radius: 4px;
     overflow: auto;
   }

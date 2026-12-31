@@ -8,6 +8,8 @@ import { type IncomingHttpHeaders, type IncomingMessage, request as httpRequest 
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { ExtensionHost, installVscodeModule } from '../src/host/ExtensionHost.ts'
+import { getIconUrl, parseContainerIcon, parseIconPath } from '../src/host/WebviewIcons.ts'
+import { createWebviewTheme, defaultTheme } from '../src/host/WebviewTheme.ts'
 import { getNonce, injectApiScript, webviewFileExtension } from '../src/host/Webviews.ts'
 
 const extensionsPath = fileURLToPath(new URL('fixtures/vscode-extensions', import.meta.url))
@@ -29,6 +31,18 @@ after(async () => {
   await rm(workspace, { force: true, recursive: true })
   await rm(storage, { force: true, recursive: true })
 })
+
+const lightTheme = { css: ':root {\n  --MainBackground: #fafafa;\n  --WorkbenchForeground: #123456;\n}', id: 'light' }
+
+const readIconUrl = async (path: string): Promise<string> => {
+  return `data:image/svg+xml;base64,${await readFile(join(extensionsPath, path), 'base64')}`
+}
+
+const decodeIcon = (icon: string | undefined): string => {
+  assert.ok(icon)
+  assert.match(icon, /^data:image\/svg\+xml;base64,/)
+  return Buffer.from(icon.slice(icon.indexOf(',') + 1), 'base64').toString()
+}
 
 interface Response {
   readonly status: number
@@ -146,6 +160,7 @@ test('a webview panel serves its html and resources and exchanges messages', asy
   const [openEvent] = await windowEvents
   assert.equal(openEvent.type, 'open')
   assert.ok(openEvent.uri.endsWith(`Webview Sample${webviewFileExtension}`), openEvent.uri)
+  assert.equal(openEvent.icon, await readIconUrl('webview-sample/media/tab-dark.svg'))
 
   // The worker of the Lvce webview reads this file.
   const { title, url } = JSON.parse(await readFile(openEvent.uri, 'utf8'))
@@ -223,6 +238,10 @@ test('a webview panel serves its html and resources and exchanges messages', asy
   panel.panel.onDidDispose(() => {
     disposed = true
   })
+  // The sample changes its icon when the count is 2.
+  assert.deepEqual(await host.webviews.waitForWindowEvents(), [
+    { icon: await readIconUrl('webview-sample/media/tab-done.svg'), type: 'icon', uri: openEvent.uri },
+  ])
   const closeEvents = host.webviews.waitForWindowEvents()
   panel.panel.dispose()
   assert.equal(disposed, true)
@@ -274,6 +293,10 @@ test('a webview view opens as a tab, is resolved by its provider and exchanges m
   const [openEvent] = await windowEvents
   assert.equal(openEvent.type, 'open')
   assert.ok(openEvent.uri.endsWith(`Sample Chat${webviewFileExtension}`), openEvent.uri)
+  // The shape of the view container's icon in the icon color of the theme.
+  const containerIcon = decodeIcon(openEvent.icon)
+  assert.ok(containerIcon.includes(await readIconUrl('webview-view-sample/media/icon.svg')))
+  assert.ok(containerIcon.includes(`flood-color="${defaultTheme.variables['icon-foreground']}"`))
   const { title, url } = JSON.parse(await readFile(openEvent.uri, 'utf8'))
   assert.equal(title, 'Sample Chat')
 
@@ -322,7 +345,7 @@ test('a webview view opens as a tab, is resolved by its provider and exchanges m
   // Focusing the view again reveals the same tab instead of resolving a new view.
   const revealEvents = host.webviews.waitForWindowEvents()
   await host.vscode.commands.executeCommand(`${viewId}.focus`)
-  assert.deepEqual(await revealEvents, [{ type: 'open', uri: openEvent.uri }])
+  assert.deepEqual(await revealEvents, [{ icon: openEvent.icon, type: 'open', uri: openEvent.uri }])
   const activated = await host.activate('lvce-experiment.webview-view-sample')
   assert.equal((activated?.exports as any).provider.resolveCount, 1)
   assert.equal(host.missingApi.size, 0, [...host.missingApi].join(', '))
@@ -372,4 +395,66 @@ test('webviews load with the color theme that the bridge sends', async () => {
     panel.dispose()
     host.setTheme(undefined)
   }
+})
+
+test('the tab icon follows iconPath and the color theme', async () => {
+  const { Uri, window } = host.vscode
+  const media = Uri.file(join(extensionsPath, 'webview-sample/media'))
+  const getIcon = (name: string) => readIconUrl(`webview-sample/media/${name}.svg`)
+  await host.webviews.waitForWindowEvents(1)
+  const openEvents = host.webviews.waitForWindowEvents()
+  const panel = window.createWebviewPanel('icons', 'Icons', 1, {})
+  try {
+    const [{ uri }] = host.webviews.panels
+    assert.equal(panel.iconPath, undefined)
+    assert.deepEqual(await openEvents, [{ type: 'open', uri }])
+
+    const setEvents = host.webviews.waitForWindowEvents()
+    const iconPath = { dark: Uri.joinPath(media, 'tab-dark.svg'), light: Uri.joinPath(media, 'tab-light.svg') }
+    panel.iconPath = iconPath
+    assert.equal(panel.iconPath, iconPath)
+    assert.deepEqual(await setEvents, [{ icon: await getIcon('tab-dark'), type: 'icon', uri }])
+
+    const themeEvents = host.webviews.waitForWindowEvents()
+    host.setTheme(lightTheme)
+    assert.deepEqual(await themeEvents, [{ icon: await getIcon('tab-light'), type: 'icon', uri }])
+
+    // While the bridge is busy, a waiting open event gets the latest icon.
+    panel.reveal()
+    panel.iconPath = Uri.joinPath(media, 'tab-done.svg')
+    assert.deepEqual(await host.webviews.waitForWindowEvents(), [
+      { icon: await getIcon('tab-done'), type: 'open', uri },
+    ])
+
+    // An icon that cannot be read is like no icon.
+    const missingEvents = host.webviews.waitForWindowEvents()
+    panel.iconPath = Uri.joinPath(media, 'missing.svg')
+    assert.deepEqual(await missingEvents, [{ icon: '', type: 'icon', uri }])
+    assert.ok(host.logs.some((line) => line.includes('cannot use the icon of icons')))
+  } finally {
+    panel.dispose()
+    host.setTheme(undefined)
+  }
+  panel.iconPath = undefined
+  assert.deepEqual(
+    (await host.webviews.waitForWindowEvents()).map(({ type }) => type),
+    ['close'],
+  )
+})
+
+test('tab icons are image urls', () => {
+  const { Uri } = host.vscode
+  const getUrl = (icon: unknown) => getIconUrl(parseIconPath(icon)!, defaultTheme)
+  assert.equal(getUrl(Uri.parse('https://example.com/icon.png')), 'https://example.com/icon.png')
+  assert.equal(getUrl(Uri.parse('data:image/png;base64,AAAA')), 'data:image/png;base64,AAAA')
+  assert.throws(() => getUrl(Uri.parse('http://example.com/icon.png')), /unsupported scheme http/)
+  assert.throws(() => getUrl(Uri.file(join(extensionsPath, 'webview-sample/package.json'))), /unsupported image type/)
+  assert.equal(parseIconPath(undefined), undefined)
+  assert.equal(parseIconPath(new host.vscode.ThemeIcon('gear')), undefined)
+
+  // View containers can have a codicon instead of an image.
+  assert.equal(parseContainerIcon(extensionsPath, '$(gear)'), undefined)
+  assert.equal(parseContainerIcon(extensionsPath, undefined), undefined)
+  const containerIcon = parseContainerIcon(extensionsPath, 'webview-view-sample/media/icon.svg')!
+  assert.match(decodeIcon(getIconUrl(containerIcon, createWebviewTheme(lightTheme))), /flood-color="#123456"/)
 })

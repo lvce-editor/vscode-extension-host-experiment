@@ -289,7 +289,7 @@ and counted separately.
 
 ## What Lvce Editor would need
 
-These bugs of Lvce Editor 0.130.8 are patched in the app (`scripts/Patches.ts`):
+These bugs of Lvce Editor are patched in the app (`scripts/Patches.ts`):
 
 - Quick fixes cannot be chosen with the mouse: the menu closes before the click arrives.
 - Completions are compared with the word before the cursor, not with the text that they replace.
