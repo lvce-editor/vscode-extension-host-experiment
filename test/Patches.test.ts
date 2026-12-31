@@ -22,6 +22,11 @@ const createFixture = async () => {
     join(root, 'static/abc/packages/editor-worker/dist/editorWorkerMain.js'),
     '    widgets: a ? b : closeWidgetsMaybe(editor.widgets || [])\n  };\n  if (!editor.modified) {}\n',
   )
+  await mkdir(join(root, 'static/abc/packages/renderer-worker/dist'), { recursive: true })
+  await writeFile(
+    join(root, 'static/abc/packages/renderer-worker/dist/rendererWorkerMain.js'),
+    '[{path:"/packages/editor-worker/dist/editorWorkerMain.js",preloadId:"editorWorker",create:a}]\n',
+  )
   await mkdir(join(root, 'static/abc/packages/completion-worker/dist'), { recursive: true })
   await writeFile(
     join(root, 'static/abc/packages/completion-worker/dist/completionWorkerMain.js'),
@@ -40,7 +45,7 @@ test('applies all patches', async () => {
   const root = await createFixture()
   try {
     const results = await applyPatches(root, createPatches('lvce-test', 'abc'))
-    assert.equal(results.length, 9)
+    assert.equal(results.length, 10)
     assert.equal(
       await readFile(join(root, 'packages/shared-process/dist-startup/chunk-ABC.js'), 'utf8'),
       'var applicationName = "lvce-test";\n',
@@ -52,6 +57,11 @@ test('applies all patches', async () => {
     assert.match(
       await readFile(join(root, 'static/abc/packages/editor-worker/dist/editorWorkerMain.js'), 'utf8'),
       /widget\.id === SourceAction\$1/,
+    )
+    // The app must not run the unpatched copy of the editor worker.
+    assert.equal(
+      await readFile(join(root, 'static/abc/packages/renderer-worker/dist/rendererWorkerMain.js'), 'utf8'),
+      '[{path:"/unused/editorWorkerMain.js",preloadId:"editorWorker",create:a}]\n',
     )
   } finally {
     await rm(root, { force: true, recursive: true })
