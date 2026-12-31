@@ -48,6 +48,17 @@ export const createPatches = (applicationName: string, commit: string): Patch[] 
     search: '"productName": "Lvce Editor"',
   },
   {
+    // Since v0.131.0, the renderer worker file of the Electron app also contains other workers and
+    // runs them itself. Without its entry there, the editor worker is loaded from its own file,
+    // which the next patch changes.
+    directory: `static/${commit}/packages/renderer-worker/dist`,
+    expectedCount: 1,
+    file: /^rendererWorkerMain\.js$/,
+    name: 'the editor worker is loaded from its own file',
+    replace: '{path:"/unused/editorWorkerMain.js",preloadId',
+    search: '{path:"/packages/editor-worker/dist/editorWorkerMain.js",preloadId',
+  },
+  {
     // v0.130.8 closes the menu when the editor loses the focus, which is before the click arrives.
     directory: `static/${commit}/packages/editor-worker/dist`,
     expectedCount: 1,
