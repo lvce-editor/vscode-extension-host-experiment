@@ -164,6 +164,12 @@ Running them needed these changes:
 - **Binary messages.** Like VS Code, `postMessage` keeps `ArrayBuffer`s and
   typed arrays (`src/host/WebviewMessages.ts`). Codex streams response bodies to
   its webview as `Uint8Array`s.
+- **Background.** Codex sets `color-scheme: dark` while it shows its logo.
+  Chromium then paints an almost black canvas behind the page, also in VS Code.
+  Here, a transparent dark page in a dark theme gets the editor's background
+  instead (`getCanvasScript` in `src/host/WebviewTheme.ts`). Codex also removes
+  its logo a few seconds before its sign-in page appears. That is the same in
+  VS Code and is not changed here.
 - **Theme.** Webviews get `--vscode-*` CSS variables with the colors of Lvce
   Editor's active color theme, and the `vscode-dark` or `vscode-light` body
   class that fits its background (`src/host/WebviewTheme.ts`). Colors that the
@@ -320,7 +326,7 @@ defined explicitly.
 ### Building the application
 
 `npm run prepare-app` downloads the pinned Lvce Editor release
-(`lvce-v0.131.9_amd64.deb`, verified by sha256) and unpacks it with
+(`lvce-v0.131.14_amd64.deb`, verified by sha256) and unpacks it with
 `dpkg-deb`. It then applies checked string replacements (`scripts/Patches.ts`).
 Each patch must match the expected number of times, otherwise the build fails:
 
@@ -423,7 +429,7 @@ https://lvce-editor.github.io/vscode-extension-host-experiment/.
 
 ## Pinned inputs
 
-See `scripts/Config.ts`: Lvce Editor `v0.131.9`, VS Code's
+See `scripts/Config.ts`: Lvce Editor `v0.131.14`, VS Code's
 `vscode.{html,css,typescript,json,php}-language-features@1.95.3` and
 `vscode.emmet@1.95.3` from Open VSX (built from the MIT-licensed Code - OSS
 sources), the third-party extensions listed above, and the linux-x64 builds of
