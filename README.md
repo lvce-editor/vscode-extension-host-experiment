@@ -169,6 +169,10 @@ Running them needed these changes:
   class that fits its background (`src/host/WebviewTheme.ts`). Colors that the
   Lvce theme does not define come from VS Code's default theme (Dark Modern or
   Light Modern), which is also used when the theme cannot be read.
+  Webviews also get VS Code's default styles (text color and font, links, scroll
+  bars and form controls). They are linked from the webview's own server in a
+  cascade layer, so the extension's styles override them
+  (`src/host/WebviewTheme.ts`).
 - Stubs for APIs the extensions touch: terminal events (there are no
   terminals), `lm.isModelProxyAvailable` (false, as without Copilot),
   `chat.registerChatSessionItemProvider`, `window.registerUriHandler`,

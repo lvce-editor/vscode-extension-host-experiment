@@ -165,6 +165,11 @@ test('a webview panel serves its html and resources and exchanges messages', asy
 
   const apiScript = await getText(`${url}vscode-api.js`)
   assert.ok(apiScript.includes('globalThis.acquireVsCodeApi'))
+  assert.ok(apiScript.includes('vscode-defaults.css'), 'the api script links the default styles')
+  const defaults = await request(`${url}vscode-defaults.css`)
+  assert.equal(defaults.status, 200)
+  assert.equal(defaults.headers['content-type'], 'text/css; charset=utf-8')
+  assert.ok((await defaults.text()).startsWith('@layer lvce-webview-defaults {'))
 
   // asWebviewUri resources inside the localResourceRoots.
   const styleUrl = /<link href="([^"]+)"/.exec(html)![1]

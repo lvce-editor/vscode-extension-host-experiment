@@ -1,6 +1,6 @@
 import { expect } from 'playwright/test'
 import type { E2eTest } from '../E2eTest.ts'
-import { focusEnd, getWebview, openFile, runBridgeCommand } from '../Editor.ts'
+import { expectWebviewVariable, focusEnd, getWebview, openFile, runBridgeCommand } from '../Editor.ts'
 
 // The webview view sample (test/fixtures/vscode-extensions/webview-view-sample)
 // contributes a webview view in its own view container, like the Claude Code
@@ -27,6 +27,11 @@ export const test: E2eTest = {
     await expect(webview.locator('#status')).toHaveText('Signed out (lvce-experiment.webview-view-sample)', {
       timeout: 30_000,
     })
+    // Without an extension style, the webview has VS Code's default styles: the
+    // text color and font of the theme and the input of the dark theme.
+    await expectWebviewVariable(webview.locator('body'), 'color', '--vscode-foreground')
+    await expect(webview.locator('body')).toHaveCSS('font-size', '13px')
+    await expectWebviewVariable(webview.locator('#input'), 'background-color', '--vscode-input-background')
     await webview.locator('#input').fill('hello')
     await webview.locator('#input').press('Enter')
     await expect(webview.locator('#replies li')).toHaveText(['Echo: hello'], { timeout: 30_000 })

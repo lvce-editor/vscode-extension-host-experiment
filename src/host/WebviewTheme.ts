@@ -344,3 +344,109 @@ export const getThemeScript = (theme: WebviewTheme): string => {
   }
   applyTheme()`
 }
+
+// Default styles of VS Code webviews (like VS Code's own webview defaults and
+// its form controls), built from the --vscode-* variables above. They are in a
+// cascade layer that is declared before any extension layer, so extension
+// styles override them, and unlayered extension rules always win. Form controls
+// use `:where()`, which has no specificity.
+export const defaultStyles = `@layer lvce-webview-defaults {
+  body {
+    color: var(--vscode-foreground);
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size);
+    font-weight: var(--vscode-font-weight);
+  }
+  a {
+    color: var(--vscode-textLink-foreground);
+  }
+  a:hover,
+  a:active {
+    color: var(--vscode-textLink-activeForeground);
+  }
+  code,
+  kbd,
+  pre {
+    font-family: var(--vscode-editor-font-family);
+    font-size: var(--vscode-editor-font-size);
+    font-weight: var(--vscode-editor-font-weight);
+  }
+  code {
+    color: var(--vscode-textPreformat-foreground);
+    background-color: var(--vscode-textPreformat-background);
+    padding: 1px 3px;
+    border-radius: 4px;
+  }
+  pre {
+    color: var(--vscode-textPreformat-foreground);
+    background-color: var(--vscode-textCodeBlock-background);
+    padding: 8px 12px;
+    border-radius: 4px;
+    overflow: auto;
+  }
+  blockquote {
+    background-color: var(--vscode-textBlockQuote-background);
+    border-left: 4px solid var(--vscode-textBlockQuote-border);
+    margin: 0;
+    padding: 0 16px;
+  }
+  :where(:focus-visible) {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+  }
+  :where(input:not([type]), input[type='text'], input[type='search'], input[type='url'], input[type='email'], input[type='password'], input[type='number'], textarea) {
+    background-color: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border);
+  }
+  :where(input, textarea)::placeholder {
+    color: var(--vscode-input-placeholderForeground);
+  }
+  :where(select) {
+    background-color: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border);
+  }
+  :where(button, input[type='button'], input[type='submit'], input[type='reset']) {
+    background-color: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+    border: 1px solid var(--vscode-button-border);
+  }
+  :where(button, input[type='button'], input[type='submit'], input[type='reset']):hover {
+    background-color: var(--vscode-button-hoverBackground);
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--vscode-scrollbarSlider-background);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--vscode-scrollbarSlider-hoverBackground);
+  }
+  ::-webkit-scrollbar-thumb:active {
+    background-color: var(--vscode-scrollbarSlider-activeBackground);
+  }
+}`
+
+// Path of the default styles on the webview's server. The API script links them
+// before the extension's styles. A link is not an inline style, so a CSP that
+// allows the webview's own origin for styles (`style-src ${cspSource}`) keeps
+// them without 'unsafe-inline'. Empty `<style>` elements and adopted style
+// sheets do not work: a CSP blocks the former, and adopted sheets would come
+// after the extension's own layers.
+export const defaultStylesPath = 'vscode-defaults.css'
+
+// Part of the script that runs in the webview before the extension's scripts.
+// A CSP that blocks the stylesheet only loses the default styles.
+export const getDefaultStyleScript = (): string => {
+  return `try {
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.href = new URL('/${defaultStylesPath}', location.href).href
+    ;(document.head || document.documentElement).append(link)
+  } catch {
+    // The webview works without the default styles.
+  }`
+}
