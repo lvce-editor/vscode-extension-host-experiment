@@ -164,6 +164,12 @@ Running them needed these changes:
 - **Binary messages.** Like VS Code, `postMessage` keeps `ArrayBuffer`s and
   typed arrays (`src/host/WebviewMessages.ts`). Codex streams response bodies to
   its webview as `Uint8Array`s.
+- **Background.** Codex sets `color-scheme: dark` while it shows its logo.
+  Chromium then paints an almost black canvas behind the page, also in VS Code.
+  Here, a transparent dark page in a dark theme gets the editor's background
+  instead (`getCanvasScript` in `src/host/WebviewTheme.ts`). Codex also removes
+  its logo a few seconds before its sign-in page appears. That is the same in
+  VS Code and is not changed here.
 - **Theme.** Webviews get `--vscode-*` CSS variables with the colors of Lvce
   Editor's active color theme, and the `vscode-dark` or `vscode-light` body
   class that fits its background (`src/host/WebviewTheme.ts`). Colors that the

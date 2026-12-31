@@ -36,6 +36,7 @@ import {
   defaultStyles,
   defaultStylesPath,
   defaultTheme,
+  getCanvasScript,
   getDefaultStyleScript,
   getThemeScript,
   type WebviewTheme,
@@ -137,6 +138,7 @@ export const getApiScript = (state: unknown, theme: WebviewTheme = defaultTheme)
   return `(() => {
   ${getThemeScript(theme)}
   ${getDefaultStyleScript()}
+  ${getCanvasScript(theme)}
   let state = ${JSON.stringify(state ?? null).replaceAll('<', '\\u003c')}
   let port
   const pending = []
