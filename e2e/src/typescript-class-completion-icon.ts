@@ -5,10 +5,6 @@ import type { E2eTest } from '../E2eTest.ts'
 
 // VS Code reports a class declaration as CompletionItemKind.Class. The row must
 // show the class symbol icon instead of the generic value icon.
-// Skipped until a Lvce Editor release bundles completion-worker 4.29.1+ (class kinds
-// 9-15) and Symbol.css has icons for SymbolClass. The pinned v0.130.8 shows SymbolDefault.
-export const skip = 1
-
 export const test: E2eTest = {
   name: 'typescript class completion shows the class icon',
   launch: {
