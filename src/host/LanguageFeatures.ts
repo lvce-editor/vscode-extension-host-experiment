@@ -24,6 +24,7 @@ export const LvceCompletionKind = {
   EnumMember: 13,
   Constant: 14,
   Struct: 15,
+  Color: 16,
 } as const
 
 export interface LvceCompletionItem {
@@ -32,6 +33,8 @@ export interface LvceCompletionItem {
   readonly flags: number
   readonly snippet: string
   readonly detail?: string
+  // CSS color of a Color completion, shown as a swatch.
+  readonly color?: string
   readonly replacementRange?: { readonly startOffset: number; readonly endOffset: number }
 }
 
@@ -67,6 +70,8 @@ const toLvceKind = (kind: number | undefined): number => {
       return LvceCompletionKind.Folder
     case CompletionItemKind.File:
       return LvceCompletionKind.File
+    case CompletionItemKind.Color:
+      return LvceCompletionKind.Color
     case CompletionItemKind.Class:
       return LvceCompletionKind.Class
     case CompletionItemKind.Interface:
@@ -82,7 +87,7 @@ const toLvceKind = (kind: number | undefined): number => {
     case CompletionItemKind.Struct:
       return LvceCompletionKind.Struct
     default:
-      // Kinds without a Lvce Editor equivalent (Text, Unit, Snippet, Color, Reference, Event, ...).
+      // Kinds without a Lvce Editor equivalent (Text, Unit, Snippet, Reference, Event, ...).
       return LvceCompletionKind.Value
   }
 }
@@ -114,15 +119,43 @@ const getReplacementRange = (
   return { endOffset: document.offsetAt(replacing.end), startOffset: document.offsetAt(replacing.start) }
 }
 
+// Only these forms are passed on, so the widget never gets an arbitrary CSS value.
+const hexColorRegex = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i
+const functionColorRegex = /^(?:rgb|hsl)a?\([\d\s.,%+/-]+\)$/i
+
+const isColor = (value: string): boolean => hexColorRegex.test(value) || functionColorRegex.test(value)
+
+// VS Code's CSS provider puts the value of a named color such as rebeccapurple into documentation as hex.
+// Extension results are untyped at runtime, so documentation may be a plain { value } object.
+const getColor = (item: Types.CompletionItem, label: string): string | undefined => {
+  if (item.kind !== Types.CompletionItemKind.Color) {
+    return undefined
+  }
+  const { documentation } = item
+  const candidates: unknown[] = [
+    typeof documentation === 'string' ? documentation : documentation?.value,
+    item.detail,
+    label,
+  ]
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && isColor(candidate.trim())) {
+      return candidate.trim()
+    }
+  }
+  return undefined
+}
+
 export const toLvceCompletionItem = (document: TextDocument, item: Types.CompletionItem): LvceCompletionItem => {
   const label = typeof item.label === 'string' ? item.label : item.label.label
   const replacementRange = getReplacementRange(document, item)
+  const color = getColor(item, label)
   return {
     flags: 0,
     kind: toLvceKind(item.kind),
     label,
     snippet: getInsertText(item, label),
     ...(item.detail && { detail: item.detail }),
+    ...(color && { color }),
     ...(replacementRange && { replacementRange }),
   }
 }
