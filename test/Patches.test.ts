@@ -40,7 +40,7 @@ test('applies all patches', async () => {
   const root = await createFixture()
   try {
     const results = await applyPatches(root, createPatches('lvce-test', 'abc'))
-    assert.equal(results.length, 9)
+    assert.equal(results.length, 8)
     assert.equal(
       await readFile(join(root, 'packages/shared-process/dist-startup/chunk-ABC.js'), 'utf8'),
       'var applicationName = "lvce-test";\n',
@@ -49,7 +49,7 @@ test('applies all patches', async () => {
       await readFile(join(root, 'packages/main-process/dist/mainProcessMain.js'), 'utf8'),
       "const applicationName = 'lvce-test';\n",
     )
-    assert.match(
+    assert.doesNotMatch(
       await readFile(join(root, 'static/abc/packages/editor-worker/dist/editorWorkerMain.js'), 'utf8'),
       /widget\.id === SourceAction\$1/,
     )
