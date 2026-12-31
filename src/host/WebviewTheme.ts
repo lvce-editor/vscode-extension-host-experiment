@@ -448,7 +448,6 @@ export const defaultStyles = `@layer lvce-webview-defaults {
   pre {
     color: var(--vscode-textPreformat-foreground);
     background-color: var(--vscode-textCodeBlock-background);
-    padding: 8px 12px;
     border-radius: 4px;
     overflow: auto;
   }

@@ -250,6 +250,15 @@ ready are delivered when it connects. `panel.reveal()` focuses the tab and
 Claude Code and Codex), and the page gets the colors of Lvce Editor's color
 theme.
 
+A panel's tab shows its `iconPath`, also when the extension changes it later
+(`src/host/WebviewIcons.ts`). `{ light, dark }` icons follow the background of
+Lvce Editor's color theme. A webview view's tab shows the icon of its view
+container. As in VS Code, only the shape of that icon is used, drawn in the icon
+color of the theme. Local images are sent as data urls. Without an icon, or with
+a codicon (`$(name)`), the tab has the file icon of the icon theme. After a color
+theme change, tab icons are updated when the next webview loads, like the
+webviews' colors.
+
 Lvce Editor does not show the commands of VS Code extensions. The bridge
 therefore contributes **VS Code Extension Host: Run Command**, which lists the
 commands from the extensions' `contributes.commands` and runs the selected one
@@ -317,7 +326,7 @@ defined explicitly.
 ### Building the application
 
 `npm run prepare-app` downloads the pinned Lvce Editor release
-(`lvce-v0.131.12_amd64.deb`, verified by sha256) and unpacks it with
+(`lvce-v0.131.14_amd64.deb`, verified by sha256) and unpacks it with
 `dpkg-deb`. It then applies checked string replacements (`scripts/Patches.ts`).
 Each patch must match the expected number of times, otherwise the build fails:
 
@@ -420,7 +429,7 @@ https://lvce-editor.github.io/vscode-extension-host-experiment/.
 
 ## Pinned inputs
 
-See `scripts/Config.ts`: Lvce Editor `v0.131.12`, VS Code's
+See `scripts/Config.ts`: Lvce Editor `v0.131.14`, VS Code's
 `vscode.{html,css,typescript,json,php}-language-features@1.95.3` and
 `vscode.emmet@1.95.3` from Open VSX (built from the MIT-licensed Code - OSS
 sources), the third-party extensions listed above, and the linux-x64 builds of

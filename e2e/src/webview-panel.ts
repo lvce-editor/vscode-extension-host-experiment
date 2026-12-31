@@ -1,6 +1,6 @@
 import { expect } from 'playwright/test'
 import type { E2eTest } from '../E2eTest.ts'
-import { expectWebviewVariable, focusEnd, getWebview, openFile, runBridgeCommand } from '../Editor.ts'
+import { expectTabIcon, expectWebviewVariable, focusEnd, getWebview, openFile, runBridgeCommand } from '../Editor.ts'
 
 // The webview sample (test/fixtures/vscode-extensions/webview-sample) opens a
 // VS Code webview panel from its command. The panel loads a script, a style
@@ -23,6 +23,8 @@ export const test: E2eTest = {
     )
 
     await expect(page.locator('.MainTab', { hasText: 'Webview Sample' })).toBeVisible({ timeout: 30_000 })
+    // The panel's `iconPath` for dark themes (media/tab-dark.svg). Lvce Editor's default theme is dark.
+    await expectTabIcon(page, 'Webview Sample', 'fill="#ffff00"')
     // Like in VS Code, the extension's HTML is in an inner frame of the webview frame.
     const webview = getWebview(page)
     // The inner frame fills the editor (media/webviewHost.css of the outer frame).
@@ -59,5 +61,12 @@ export const test: E2eTest = {
     await expect(webview.locator('#count')).toHaveText('Count: 1')
     await webview.locator('#increment').click()
     await expect(webview.locator('#count')).toHaveText('Count: 2')
+    // The extension then sets another `iconPath` (media/tab-done.svg).
+    await expectTabIcon(page, 'Webview Sample', 'fill="#00ff00"')
+    // Files keep the icon of the icon theme, and the hidden webview keeps its own.
+    await openFile(page, 'README.md')
+    const fileIcon = page.locator('.MainTab', { hasText: 'README.md' }).locator('img.TabIcon')
+    await expect(fileIcon).toHaveAttribute('src', /\/file-icons\//)
+    await expectTabIcon(page, 'Webview Sample', 'fill="#00ff00"')
   },
 }
