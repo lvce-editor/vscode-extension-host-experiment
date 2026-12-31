@@ -344,3 +344,177 @@ export const getThemeScript = (theme: WebviewTheme): string => {
   }
   applyTheme()`
 }
+
+const isDark = (theme: WebviewTheme): boolean => {
+  return theme.kind === ColorThemeKind.Dark || theme.kind === ColorThemeKind.HighContrast
+}
+
+// Part of the script that runs in the webview before the extension's scripts.
+// Chromium paints an opaque, almost black canvas behind a frame with a dark color
+// scheme, because the frame around it has none. A transparent page that sets
+// `color-scheme: dark`, like Codex while it loads, would hide the editor's
+// background, so it gets that background itself. (The outer frame cannot follow
+// the page's color scheme instead: it would be late, and Chromium paints a white
+// canvas in the meantime.) A dark page in a light theme keeps the canvas, because
+// its text would not be readable on the theme's background.
+export const getCanvasScript = (theme: WebviewTheme): string => {
+  if (!isDark(theme)) {
+    return ''
+  }
+  return `const canvasRoot = document.documentElement
+  const canvasBackground = 'var(--vscode-editor-background)'
+  const isTransparent = (element) => {
+    const { backgroundColor, backgroundImage } = getComputedStyle(element)
+    return backgroundColor === 'rgba(0, 0, 0, 0)' && backgroundImage === 'none'
+  }
+  const hasDarkCanvas = () => {
+    const names = getComputedStyle(canvasRoot).colorScheme.split(' ')
+    const dark = names.includes('dark') && (!names.includes('light') || matchMedia('(prefers-color-scheme: dark)').matches)
+    return dark && isTransparent(canvasRoot) && (!document.body || isTransparent(document.body))
+  }
+  let ownsBackground = false
+  const updateCanvas = () => {
+    if (ownsBackground && canvasRoot.style.backgroundColor === canvasBackground) {
+      canvasRoot.style.backgroundColor = ''
+    }
+    ownsBackground = hasDarkCanvas()
+    if (ownsBackground) {
+      canvasRoot.style.backgroundColor = canvasBackground
+    }
+    // Not the changes above.
+    canvasObserver.takeRecords()
+  }
+  const canvasObserver = new MutationObserver(updateCanvas)
+  const observeCanvas = () => {
+    canvasObserver.observe(canvasRoot, { attributes: true })
+    if (document.body) {
+      canvasObserver.observe(document.body, { attributes: true })
+    }
+    if (document.head) {
+      canvasObserver.observe(document.head, { attributes: true, characterData: true, childList: true, subtree: true })
+    }
+    updateCanvas()
+  }
+  document.addEventListener('DOMContentLoaded', observeCanvas, { once: true })
+  // Style sheets apply when they have loaded.
+  document.addEventListener('load', updateCanvas, true)
+  // A busy page gets the load event of a style sheet only after it was painted
+  // with it, so each frame is checked before it is painted while the page loads.
+  const checkFrame = () => {
+    const isLoading = document.readyState !== 'complete'
+    if (!isLoading || !ownsBackground) {
+      updateCanvas()
+    }
+    if (isLoading) {
+      requestAnimationFrame(checkFrame)
+    }
+  }
+  observeCanvas()
+  checkFrame()`
+}
+
+// Default styles of VS Code webviews (like VS Code's own webview defaults and
+// its form controls), built from the --vscode-* variables above. They are in a
+// cascade layer that is declared before any extension layer, so extension
+// styles override them, and unlayered extension rules always win. Form controls
+// use `:where()`, which has no specificity.
+export const defaultStyles = `@layer lvce-webview-defaults {
+  body {
+    color: var(--vscode-foreground);
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size);
+    font-weight: var(--vscode-font-weight);
+  }
+  a {
+    color: var(--vscode-textLink-foreground);
+  }
+  a:hover,
+  a:active {
+    color: var(--vscode-textLink-activeForeground);
+  }
+  code,
+  kbd,
+  pre {
+    font-family: var(--vscode-editor-font-family);
+    font-size: var(--vscode-editor-font-size);
+    font-weight: var(--vscode-editor-font-weight);
+  }
+  code {
+    color: var(--vscode-textPreformat-foreground);
+    background-color: var(--vscode-textPreformat-background);
+    padding: 1px 3px;
+    border-radius: 4px;
+  }
+  pre {
+    color: var(--vscode-textPreformat-foreground);
+    background-color: var(--vscode-textCodeBlock-background);
+    padding: 8px 12px;
+    border-radius: 4px;
+    overflow: auto;
+  }
+  blockquote {
+    background-color: var(--vscode-textBlockQuote-background);
+    border-left: 4px solid var(--vscode-textBlockQuote-border);
+    margin: 0;
+    padding: 0 16px;
+  }
+  :where(:focus-visible) {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+  }
+  :where(input:not([type]), input[type='text'], input[type='search'], input[type='url'], input[type='email'], input[type='password'], input[type='number'], textarea) {
+    background-color: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border);
+  }
+  :where(input, textarea)::placeholder {
+    color: var(--vscode-input-placeholderForeground);
+  }
+  :where(select) {
+    background-color: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border);
+  }
+  :where(button, input[type='button'], input[type='submit'], input[type='reset']) {
+    background-color: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+    border: 1px solid var(--vscode-button-border);
+  }
+  :where(button, input[type='button'], input[type='submit'], input[type='reset']):hover {
+    background-color: var(--vscode-button-hoverBackground);
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--vscode-scrollbarSlider-background);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--vscode-scrollbarSlider-hoverBackground);
+  }
+  ::-webkit-scrollbar-thumb:active {
+    background-color: var(--vscode-scrollbarSlider-activeBackground);
+  }
+}`
+
+// Path of the default styles on the webview's server. The API script links them
+// before the extension's styles. A link is not an inline style, so a CSP that
+// allows the webview's own origin for styles (`style-src ${cspSource}`) keeps
+// them without 'unsafe-inline'. Empty `<style>` elements and adopted style
+// sheets do not work: a CSP blocks the former, and adopted sheets would come
+// after the extension's own layers.
+export const defaultStylesPath = 'vscode-defaults.css'
+
+// Part of the script that runs in the webview before the extension's scripts.
+// A CSP that blocks the stylesheet only loses the default styles.
+export const getDefaultStyleScript = (): string => {
+  return `try {
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.href = new URL('/${defaultStylesPath}', location.href).href
+    ;(document.head || document.documentElement).append(link)
+  } catch {
+    // The webview works without the default styles.
+  }`
+}

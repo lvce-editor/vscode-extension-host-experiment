@@ -1,4 +1,4 @@
-import { expect, type FrameLocator, type Page } from 'playwright/test'
+import { expect, type FrameLocator, type Locator, type Page } from 'playwright/test'
 
 export const openFile = async (page: Page, fileName: string): Promise<void> => {
   const item = page.locator('.Explorer .TreeItem', { hasText: fileName }).first()
@@ -140,6 +140,24 @@ export const getCssVariable = (root: Page | FrameLocator, name: string): Promise
     .locator('html')
     .first()
     .evaluate((html, property) => getComputedStyle(html).getPropertyValue(property).trim(), name)
+}
+
+// A computed style of an element in a webview equals a `--vscode-*` variable of
+// the webview, for example the default text color of VS Code webviews.
+export const expectWebviewVariable = async (element: Locator, property: string, variable: string): Promise<void> => {
+  const expected = await element.evaluate(
+    (node, [cssProperty, cssVariable]) => {
+      const probe = node.ownerDocument.createElement('div')
+      probe.style.setProperty(cssProperty, `var(${cssVariable})`)
+      node.ownerDocument.documentElement.append(probe)
+      const value = getComputedStyle(probe).getPropertyValue(cssProperty)
+      probe.remove()
+      return value
+    },
+    [property, variable] as const,
+  )
+  expect(expected, `${variable} is set`).not.toBe('')
+  await expect(element).toHaveCSS(property, expected)
 }
 
 // The webview has the colors of Lvce Editor's active color theme: `--vscode-*`

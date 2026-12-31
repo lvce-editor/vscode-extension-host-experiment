@@ -15,6 +15,7 @@ import {
   showQuickPick,
 } from '@lvce-editor/api'
 import { completionLanguages, diagnosticLanguages, hoverLanguages } from './Languages.ts'
+import { getViewQuickPickItems } from './viewQuickPick.ts'
 
 interface Rpc {
   invoke(method: string, ...params: readonly unknown[]): Promise<any>
@@ -123,7 +124,7 @@ interface ContributedView {
 export const openVscodeView = async (): Promise<void> => {
   const views: readonly ContributedView[] = await invoke('VscodeExtensionHost.getViews')
   const selected = await showQuickPick({
-    items: views.map((view) => ({ description: view.extensionId, label: view.name, value: view.id })),
+    items: getViewQuickPickItems(views),
     placeholder: 'Open a view of a VS Code extension',
   })
   if (typeof selected === 'string') {
