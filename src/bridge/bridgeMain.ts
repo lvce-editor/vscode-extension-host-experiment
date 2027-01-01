@@ -63,12 +63,14 @@ const createRpc = async (): Promise<Rpc> => {
 }
 
 type WindowEvent =
-  | { readonly type: 'open'; readonly title: string; readonly uri: string }
+  | { readonly type: 'open'; readonly title: string; readonly uri: string; readonly icon?: string }
+  | { readonly type: 'icon'; readonly uri: string; readonly icon: string }
   | { readonly type: 'close'; readonly uri: string }
   | { readonly type: 'theme' }
 
 // The Node process cannot call the bridge, so the bridge waits for its window
-// events: webview panels to open (reveal) or close, and requests for the color theme.
+// events: webview panels to open (reveal) or close, changed tab icons, and requests
+// for the color theme.
 const handleWindowEvents = async (rpc: Rpc): Promise<void> => {
   for (;;) {
     let events: readonly WindowEvent[]
@@ -84,8 +86,14 @@ const handleWindowEvents = async (rpc: Rpc): Promise<void> => {
           await rpc.invoke('VscodeExtensionHost.setTheme', await getTheme())
         } else if (event.type === 'open') {
           await rpc.invoke('VscodeExtensionHost.setTheme', await getTheme())
-          // The api's openUri takes only a uri. Main.openUri also takes the tab title.
-          await executeCommand('Main.openUri', { title: event.title, uri: event.uri })
+          // The api's openUri takes only a uri. Main.openUri also takes the tab title and icon.
+          await executeCommand('Main.openUri', {
+            ...(event.icon && { icon: event.icon }),
+            title: event.title,
+            uri: event.uri,
+          })
+        } else if (event.type === 'icon') {
+          await executeCommand('Main.setTabIcon', event.uri, event.icon)
         } else if (event.type === 'close') {
           await closeUri(event.uri)
         }
