@@ -7,7 +7,6 @@ import {
   createNodeRpc,
   executeCommand,
   getWorkspaceFolder,
-  openUri,
   registerCommand,
   registerCompletionProvider,
   registerDiagnosticProvider,
@@ -64,7 +63,7 @@ const createRpc = async (): Promise<Rpc> => {
 }
 
 type WindowEvent =
-  | { readonly type: 'open'; readonly uri: string; readonly icon?: string }
+  | { readonly type: 'open'; readonly title: string; readonly uri: string; readonly icon?: string }
   | { readonly type: 'icon'; readonly uri: string; readonly icon: string }
   | { readonly type: 'close'; readonly uri: string }
   | { readonly type: 'theme' }
@@ -87,8 +86,12 @@ const handleWindowEvents = async (rpc: Rpc): Promise<void> => {
           await rpc.invoke('VscodeExtensionHost.setTheme', await getTheme())
         } else if (event.type === 'open') {
           await rpc.invoke('VscodeExtensionHost.setTheme', await getTheme())
-          // `openUri` has no parameter for the icon of the tab.
-          await (event.icon ? executeCommand('Main.openUri', { icon: event.icon, uri: event.uri }) : openUri(event.uri))
+          // The api's openUri takes only a uri. Main.openUri also takes the tab title and icon.
+          await executeCommand('Main.openUri', {
+            ...(event.icon && { icon: event.icon }),
+            title: event.title,
+            uri: event.uri,
+          })
         } else if (event.type === 'icon') {
           await executeCommand('Main.setTabIcon', event.uri, event.icon)
         } else if (event.type === 'close') {

@@ -48,7 +48,9 @@ const { EventEmitter, Uri } = Types
 export const webviewFileExtension = '.vscode-webview'
 
 export type WindowEvent =
-  | { readonly type: 'open'; readonly uri: string; readonly icon?: string }
+  // `title` is the panel title. The uri names the generated `<title>.vscode-webview` file,
+  // so the editor needs the title to label the tab.
+  | { readonly type: 'open'; readonly title: string; readonly uri: string; readonly icon?: string }
   // The icon of an open tab changed. An empty icon restores Lvce Editor's file icon.
   | { readonly type: 'icon'; readonly uri: string; readonly icon: string }
   | { readonly type: 'close'; readonly uri: string }
@@ -425,7 +427,7 @@ export class Webviews {
   }
 
   #emitOpen(panel: WebviewPanelState): void {
-    this.#emit({ type: 'open', uri: panel.uri, ...(panel.iconUrl && { icon: panel.iconUrl }) })
+    this.#emit({ title: panel.title, type: 'open', uri: panel.uri, ...(panel.iconUrl && { icon: panel.iconUrl }) })
   }
 
   setIcon(panel: WebviewPanelState, icon: WebviewIcon | undefined): void {
@@ -453,7 +455,7 @@ export class Webviews {
     if (index === -1) {
       this.#emit({ icon, type: 'icon', uri })
     } else {
-      this.#events[index] = { type: 'open', uri, ...(icon && { icon }) }
+      this.#events[index] = { title: panel.title, type: 'open', uri, ...(icon && { icon }) }
     }
   }
 

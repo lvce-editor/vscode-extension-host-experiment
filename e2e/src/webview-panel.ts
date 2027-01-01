@@ -23,6 +23,8 @@ export const test: E2eTest = {
     )
 
     await expect(page.locator('.MainTab', { hasText: 'Webview Sample' })).toBeVisible({ timeout: 30_000 })
+    // The tab label is the panel title. The generated file name (Webview Sample.vscode-webview) is not shown.
+    await expect(page.locator('.MainTab .TabTitle', { hasText: /^Webview Sample$/ })).toBeVisible({ timeout: 30_000 })
     // The panel's `iconPath` for dark themes (media/tab-dark.svg). Lvce Editor's default theme is dark.
     await expectTabIcon(page, 'Webview Sample', 'fill="#ffff00"')
     // Like in VS Code, the extension's HTML is in an inner frame of the webview frame.

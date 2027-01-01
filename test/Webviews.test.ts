@@ -160,6 +160,8 @@ test('a webview panel serves its html and resources and exchanges messages', asy
   const [openEvent] = await windowEvents
   assert.equal(openEvent.type, 'open')
   assert.ok(openEvent.uri.endsWith(`Webview Sample${webviewFileExtension}`), openEvent.uri)
+  // The tab label is the panel title, not the file name.
+  assert.equal(openEvent.title, 'Webview Sample')
   assert.equal(openEvent.icon, await readIconUrl('webview-sample/media/tab-dark.svg'))
 
   // The worker of the Lvce webview reads this file.
@@ -293,6 +295,7 @@ test('a webview view opens as a tab, is resolved by its provider and exchanges m
   const [openEvent] = await windowEvents
   assert.equal(openEvent.type, 'open')
   assert.ok(openEvent.uri.endsWith(`Sample Chat${webviewFileExtension}`), openEvent.uri)
+  assert.equal(openEvent.title, 'Sample Chat')
   // The shape of the view container's icon in the icon color of the theme.
   const containerIcon = decodeIcon(openEvent.icon)
   assert.ok(containerIcon.includes(await readIconUrl('webview-view-sample/media/icon.svg')))
@@ -345,7 +348,9 @@ test('a webview view opens as a tab, is resolved by its provider and exchanges m
   // Focusing the view again reveals the same tab instead of resolving a new view.
   const revealEvents = host.webviews.waitForWindowEvents()
   await host.vscode.commands.executeCommand(`${viewId}.focus`)
-  assert.deepEqual(await revealEvents, [{ icon: openEvent.icon, type: 'open', uri: openEvent.uri }])
+  assert.deepEqual(await revealEvents, [
+    { icon: openEvent.icon, title: 'Sample Chat', type: 'open', uri: openEvent.uri },
+  ])
   const activated = await host.activate('lvce-experiment.webview-view-sample')
   assert.equal((activated?.exports as any).provider.resolveCount, 1)
   assert.equal(host.missingApi.size, 0, [...host.missingApi].join(', '))
@@ -407,7 +412,7 @@ test('the tab icon follows iconPath and the color theme', async () => {
   try {
     const [{ uri }] = host.webviews.panels
     assert.equal(panel.iconPath, undefined)
-    assert.deepEqual(await openEvents, [{ type: 'open', uri }])
+    assert.deepEqual(await openEvents, [{ title: 'Icons', type: 'open', uri }])
 
     const setEvents = host.webviews.waitForWindowEvents()
     const iconPath = { dark: Uri.joinPath(media, 'tab-dark.svg'), light: Uri.joinPath(media, 'tab-light.svg') }
@@ -423,7 +428,7 @@ test('the tab icon follows iconPath and the color theme', async () => {
     panel.reveal()
     panel.iconPath = Uri.joinPath(media, 'tab-done.svg')
     assert.deepEqual(await host.webviews.waitForWindowEvents(), [
-      { icon: await getIcon('tab-done'), type: 'open', uri },
+      { icon: await getIcon('tab-done'), title: 'Icons', type: 'open', uri },
     ])
 
     // An icon that cannot be read is like no icon.
