@@ -2,6 +2,7 @@
 //   probe.editorconfig    the current line, and whether change events, versions and
 //                         text agree, so that a lost or late change is visible
 //   events.editorconfig   the document events of the other files, in their order
+//   tabs.editorconfig     the tabs of the other files that opened or closed after activation
 // It also publishes a diagnostic for late.md at once and a second one 3 seconds later.
 const { basename } = require('node:path')
 const vscode = require('vscode')
@@ -10,6 +11,7 @@ const isProbe = (document) => document.fileName.endsWith('/probe.editorconfig')
 
 exports.activate = (context) => {
   const events = []
+  const tabEvents = []
   let versions = []
   let mirror
   const log = (type, document) => {
@@ -41,6 +43,13 @@ exports.activate = (context) => {
     diagnostics,
     vscode.workspace.onDidOpenTextDocument(open),
     vscode.workspace.onDidOpenTextDocument(publishLate),
+    vscode.window.tabGroups.onDidChangeTabs(({ closed, opened }) => {
+      for (const [type, tabs] of Object.entries({ closed, opened })) {
+        for (const { label } of tabs.filter(({ label }) => label !== 'tabs.editorconfig')) {
+          tabEvents.push(`${type}_${basename(label, '.editorconfig')}`)
+        }
+      }
+    }),
     vscode.workspace.onDidSaveTextDocument((document) => log('save', document)),
     vscode.workspace.onDidCloseTextDocument((document) => log('close', document)),
     vscode.workspace.onDidChangeTextDocument(({ contentChanges, document }) => {
@@ -73,6 +82,10 @@ exports.activate = (context) => {
     vscode.languages.registerCompletionItemProvider(
       { pattern: '**/events.editorconfig' },
       { provideCompletionItems: () => events.map((event) => new vscode.CompletionItem(event)) },
+    ),
+    vscode.languages.registerCompletionItemProvider(
+      { pattern: '**/tabs.editorconfig' },
+      { provideCompletionItems: () => tabEvents.map((event) => new vscode.CompletionItem(event)) },
     ),
   )
 }

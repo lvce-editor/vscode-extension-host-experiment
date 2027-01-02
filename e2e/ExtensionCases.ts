@@ -147,9 +147,9 @@ const editAndRestore = async (page: Page): Promise<void> => {
   await page.keyboard.press('Backspace')
 }
 
-// Some language servers, for example the one for Luau, answer before they have their settings
-// and check the file again only after an edit. And Lvce Editor sometimes has the problems but
-// leaves the list empty until the panel is opened again.
+// Some language servers answer before they have their settings and check the file again only
+// after an edit. And Lvce Editor sometimes has the problems but leaves the list empty until the
+// panel is opened again.
 const expectProblem = async (page: Page, problem: Locator): Promise<void> => {
   await expect(async () => {
     await openProblems(page)
