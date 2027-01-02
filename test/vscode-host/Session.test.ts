@@ -231,13 +231,7 @@ test('closes and saves documents in the order of the events', async (context) =>
   await session.activateByEvent('test')
   assert.deepEqual(
     calls.map(([method]) => method),
-    [
-      '$acceptModelSaved',
-      '$onFileEvent',
-      '$acceptEditorTabModel',
-      '$acceptDocumentsAndEditorsDelta',
-      '$activateByEvent',
-    ],
+    ['$acceptModelSaved', '$onFileEvent', '$acceptTabOperation', '$acceptDocumentsAndEditorsDelta', '$activateByEvent'],
   )
   assert.deepEqual(session.getReport().documents, [])
 })

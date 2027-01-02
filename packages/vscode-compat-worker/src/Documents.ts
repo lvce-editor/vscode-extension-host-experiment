@@ -49,6 +49,26 @@ interface Options {
 // TabInputKind.TextInput
 const textInput = 1
 
+// TabModelOperationKind
+const tabOpen = 0
+const tabClose = 1
+const tabUpdate = 2
+
+// All tabs are in one group.
+const groupId = 1
+
+// VS Code's IEditorTabDto.
+interface Tab {
+  readonly editorId: string
+  readonly id: string
+  readonly input: { readonly kind: number; readonly uri: UriComponents }
+  readonly isActive: boolean
+  readonly isDirty: boolean
+  readonly isPinned: boolean
+  readonly isPreview: boolean
+  readonly label: string
+}
+
 const editorIdPrefix = 'lvce-editor:'
 
 export const getEditorId = (uri: string): string => `${editorIdPrefix}${uri}`
@@ -61,12 +81,23 @@ const startOfDocument: readonly HostSelection[] = [
 
 const getLabel = (uri: string): string => decodeURIComponent(uri.slice(uri.lastIndexOf('/') + 1))
 
+// Like VS Code, this ignores that a tab is no longer active: the update of the new active
+// tab tells the host, and one for the old tab would leave it without an active tab.
+const isTabChanged = (old: Tab, tab: Tab): boolean => {
+  const isActive = old.isActive && tab.isActive
+  return (
+    JSON.stringify({ ...old, isActive }) !== JSON.stringify({ ...tab, isActive }) || (tab.isActive && !old.isActive)
+  )
+}
+
 export class Documents {
   readonly #open = new Map<string, OpenDocument>()
   readonly #host: HostDocuments
   readonly #parseUri: (uri: string) => UriComponents
   readonly #selections = new Map<string, readonly HostSelection[]>()
   #active: string | undefined
+  // The tabs that the host knows.
+  #tabs: readonly Tab[] | undefined
 
   constructor({ host, parseUri }: Options) {
     this.#host = host
@@ -81,26 +112,50 @@ export class Documents {
     return [...this.#open.values()]
   }
 
-  // VS Code extensions read the tabs at startup, so the list is sent even if it is empty.
+  // VS Code extensions read the tabs at startup, so the list is sent even if it is empty. Later
+  // changes are sent one by one, because the host fires onDidChangeTabs only for those, not for
+  // a new list. Language clients wait for that event before they ask for a file's diagnostics.
   sendTabs(): void {
-    const editors = this.getAll().filter((document) => document.hasEditor)
-    this.#host.editorTabs.$acceptEditorTabModel([
-      {
-        groupId: 1,
-        isActive: true,
-        tabs: editors.map((document) => ({
-          editorId: getEditorId(document.uri),
-          id: `lvce-tab:${document.uri}`,
-          input: { kind: textInput, uri: document.components },
-          isActive: document.uri === this.#active,
-          isDirty: document.isDirty,
-          isPinned: false,
-          isPreview: false,
-          label: getLabel(document.uri),
-        })),
-        viewColumn: 0,
-      },
-    ])
+    const tabs = this.#getTabs()
+    const previous = this.#tabs
+    this.#tabs = tabs
+    if (!previous) {
+      this.#host.editorTabs.$acceptEditorTabModel([{ groupId, isActive: true, tabs, viewColumn: 0 }])
+      return
+    }
+    const send = (kind: number, index: number, tabDto: Tab) =>
+      this.#host.editorTabs.$acceptTabOperation({ groupId, index, kind, tabDto })
+    const ids = new Set(tabs.map((tab) => tab.id))
+    const current = [...previous]
+    for (const tab of previous.filter(({ id }) => !ids.has(id))) {
+      const index = current.indexOf(tab)
+      current.splice(index, 1)
+      send(tabClose, index, tab)
+    }
+    for (const [index, tab] of tabs.entries()) {
+      const old = current.find(({ id }) => id === tab.id)
+      if (!old) {
+        current.splice(index, 0, tab)
+        send(tabOpen, index, tab)
+      } else if (isTabChanged(old, tab)) {
+        send(tabUpdate, index, tab)
+      }
+    }
+  }
+
+  #getTabs(): readonly Tab[] {
+    return this.getAll()
+      .filter((document) => document.hasEditor)
+      .map((document) => ({
+        editorId: getEditorId(document.uri),
+        id: `lvce-tab:${document.uri}`,
+        input: { kind: textInput, uri: document.components },
+        isActive: document.uri === this.#active,
+        isDirty: document.isDirty,
+        isPinned: false,
+        isPreview: false,
+        label: getLabel(document.uri),
+      }))
   }
 
   // Makes the host's document equal to the given text: opens it, changes it, or does nothing.

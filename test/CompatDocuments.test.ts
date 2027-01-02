@@ -105,7 +105,7 @@ test('closes documents whose editor is gone', () => {
   calls.length = 0
   assert.deepEqual(documents.retain(['file:///b.css', 'file:///never-requested.css']), ['file:///a.css'])
   assert.equal(documents.get('file:///a.css'), undefined)
-  assert.deepEqual(getMethods(calls), ['$acceptEditorTabModel', '$acceptDocumentsAndEditorsDelta'])
+  assert.deepEqual(getMethods(calls), ['$acceptTabOperation', '$acceptDocumentsAndEditorsDelta'])
   assert.deepEqual(calls[1][1], { removedDocuments: [{ path: '/a.css', scheme: 'file' }] })
 })
 
@@ -155,4 +155,31 @@ test('switches the active editor', () => {
   calls.length = 0
   documents.setActive('file:///a.css')
   assert.equal(calls.length, 0)
+})
+
+test('sends the tab list once and then each tab that opens, changes or closes', () => {
+  const { calls, documents } = setup()
+  const getOperations = () =>
+    calls
+      .splice(0)
+      .filter(([method]) => method.startsWith('$acceptTab') || method === '$acceptEditorTabModel')
+      .map(([method, value]) =>
+        method === '$acceptTabOperation'
+          ? [['open', 'close', 'update'][value.kind], value.index, value.tabDto.label, value.tabDto.isActive]
+          : [method, value[0].tabs.length],
+      )
+  documents.sendTabs()
+  assert.deepEqual(getOperations(), [['$acceptEditorTabModel', 0]])
+  // A new list would not fire onDidChangeTabs in the host.
+  documents.openInBackground(a('a'))
+  documents.sync(b('b'))
+  assert.deepEqual(getOperations(), [['open', 0, 'b.css', true]])
+  documents.sync(a('a'))
+  assert.deepEqual(getOperations(), [['open', 0, 'a.css', true]])
+  documents.setActive('file:///b.css')
+  assert.deepEqual(getOperations(), [['update', 1, 'b.css', true]])
+  documents.close('file:///a.css')
+  assert.deepEqual(getOperations(), [['close', 0, 'a.css', false]])
+  documents.close('file:///b.css')
+  assert.deepEqual(getOperations(), [['close', 0, 'b.css', true]])
 })
